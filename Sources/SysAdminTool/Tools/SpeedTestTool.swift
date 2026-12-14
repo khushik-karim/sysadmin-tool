@@ -301,21 +301,32 @@ struct SpeedChart: View {
 
     var body: some View {
         GeometryReader { geo in
-            let peak = max(1, (down + up).max() ?? 1) * 1.1
+            let peak = Self.niceCeil((down + up).max() ?? 0)
             let n = max(down.count, up.count, 30)
+            let empty = down.isEmpty && up.isEmpty
             ZStack(alignment: .topLeading) {
                 ForEach(0..<5) { i in
                     let y = geo.size.height * CGFloat(i) / 4
                     Path { p in p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: geo.size.width, y: y)) }
                         .stroke(Color.secondary.opacity(0.15))
-                    Text(String(format: "%.0f", peak * Double(4 - i) / 4))
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .offset(x: 2, y: y - (i == 0 ? 0 : 12))
+                    if !empty, i < 4 {
+                        Text(String(format: "%.0f", peak * Double(4 - i) / 4))
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .offset(x: 2, y: y + 1)
+                    }
                 }
                 line(down, n: n, peak: peak, size: geo.size).stroke(Color.blue, lineWidth: 2)
                 line(up, n: n, peak: peak, size: geo.size).stroke(Color.purple, lineWidth: 2)
             }
         }
+    }
+
+    /// Верх шкалы: «круглое» число не меньше максимума (10, 20, 50, 100, 200…).
+    static func niceCeil(_ v: Double) -> Double {
+        guard v > 0 else { return 10 }
+        let mag = pow(10, floor(log10(v)))
+        for m in [1.0, 2.0, 2.5, 5.0, 10.0] where m * mag >= v * 1.05 { return m * mag }
+        return 10 * mag
     }
 
     private func line(_ v: [Double], n: Int, peak: Double, size: CGSize) -> Path {

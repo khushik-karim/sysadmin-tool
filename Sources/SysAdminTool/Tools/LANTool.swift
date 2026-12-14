@@ -374,6 +374,8 @@ struct LANHistorySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
 
+    private static let dateStyle = Date.FormatStyle().day(.twoDigits).month(.twoDigits).year(.twoDigits).hour().minute()
+
     private var rows: [KnownDevice] { model.history.values.sorted { $0.lastSeen > $1.lastSeen } }
     private var online: Set<String> { Set(model.hosts.map(\.mac)) }
 
@@ -397,8 +399,10 @@ struct LANHistorySheet: View {
                 TableColumn("MAC") { d in Text(d.mac).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
                     .width(min: 140, ideal: 150)
                 TableColumn("Производитель") { d in Text(d.vendor).lineLimit(1).help(d.vendor) }
-                TableColumn("Впервые") { d in Text(d.firstSeen.formatted(date: .abbreviated, time: .shortened)) }
-                TableColumn("Последний раз") { d in Text(d.lastSeen.formatted(date: .abbreviated, time: .shortened)) }
+                TableColumn("Впервые") { d in Text(d.firstSeen.formatted(Self.dateStyle)).monospacedDigit() }
+                    .width(min: 90, ideal: 100)
+                TableColumn("Последний раз") { d in Text(d.lastSeen.formatted(Self.dateStyle)).monospacedDigit() }
+                    .width(min: 90, ideal: 100)
                 TableColumn("") { d in
                     Button { model.forget(d.mac) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)

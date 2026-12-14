@@ -166,10 +166,10 @@ enum SSDP {
         send()
         var out: [Reply] = []
         let deadline = Date().addingTimeInterval(seconds)
-        var resent = false
+        var sends = 1
         var buf = [UInt8](repeating: 0, count: 4096)
         while Date() < deadline {
-            if !resent, Date() > deadline.addingTimeInterval(-seconds / 2) { send(); resent = true }
+            if sends < 3, Date() > deadline.addingTimeInterval(-seconds * Double(3 - sends) / 3) { send(); sends += 1 }
             var from = sockaddr_in()
             var len = socklen_t(MemoryLayout<sockaddr_in>.size)
             let n = withUnsafeMutablePointer(to: &from) {
@@ -318,24 +318,25 @@ struct DiscoveryView: View {
                 TableColumn("Имя", value: \.name) { s in
                     Text(s.name).lineLimit(1).help(s.name).textSelection(.enabled)
                 }
-                .width(min: 140, ideal: 220)
+                .width(min: 120, ideal: 180)
                 TableColumn("Сервис", value: \.typeTitle) { s in
                     VStack(alignment: .leading, spacing: 0) {
                         Text(s.typeTitle)
                         Text(s.source == .ssdp ? "UPnP / SSDP" : s.type).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .width(min: 120, ideal: 170)
+                .width(min: 110, ideal: 150)
                 TableColumn("Адрес", value: \.sortIP) { s in
                     Text(s.ip.isEmpty ? "—" : (s.port > 0 ? "\(s.ip):\(s.port)" : s.ip))
                         .font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 }
-                .width(min: 120, ideal: 150)
+                .width(min: 120, ideal: 145)
                 TableColumn("Хост", value: \.host) { s in Text(s.host).lineLimit(1).help(s.host) }
-                    .width(min: 80, ideal: 150)
+                    .width(min: 70, ideal: 120)
                 TableColumn("Подробности", value: \.details) { s in
                     Text(s.details).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(s.details)
                 }
+                .width(min: 80, ideal: 160)
             }
             .contextMenu(forSelectionType: FoundService.ID.self) { ids in
                 if let id = ids.first, let s = model.services.first(where: { $0.id == id }), !s.ip.isEmpty {
