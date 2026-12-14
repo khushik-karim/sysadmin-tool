@@ -5,6 +5,17 @@
 - **macOS** — SwiftUI (корень репозитория);
 - **Android** — Kotlin + Jetpack Compose (папка [`android/`](android)).
 
+## Скачать
+
+Готовые сборки — на странице **[последнего релиза](https://github.com/khushik-karim/sysadmin-tool/releases/latest)**:
+
+| Платформа | Файл | Требования |
+|---|---|---|
+| macOS | [SysAdminTool-1.0-macOS.zip](https://github.com/khushik-karim/sysadmin-tool/releases/latest/download/SysAdminTool-1.0-macOS.zip) | macOS 14+, Apple Silicon и Intel |
+| Android | [SysAdminTool-1.0.apk](https://github.com/khushik-karim/sysadmin-tool/releases/latest/download/SysAdminTool-1.0.apk) | Android 8.0+ |
+
+Приложение для macOS не нотаризовано Apple, поэтому при первом запуске его нужно разрешить: «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». APK подписан отладочным ключом, поэтому Android может показать предупреждение при установке.
+
 ## Инструменты
 
 | Раздел | Инструмент | Что умеет |
