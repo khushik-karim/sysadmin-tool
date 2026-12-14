@@ -32,6 +32,12 @@ open "build/SysAdmin Tool.app"
 
 Скрипт сам подберёт SDK: в Command Line Tools без Xcode у новейшего SDK нет плагина макросов SwiftUI, поэтому при ошибке используется предыдущий SDK.
 
+Получается универсальное приложение (Apple Silicon + Intel). Для более быстрой сборки только под свою архитектуру:
+
+```bash
+ARCHS=arm64 ./build.sh
+```
+
 ## Android
 
 Те же 11 инструментов, Android 8.0+ (API 26). Нужны JDK 17, Android SDK (platform 35, build-tools 35) и Gradle 8.11+.

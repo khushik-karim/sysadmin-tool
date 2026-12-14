@@ -6,27 +6,41 @@ cd "$(dirname "$0")"
 APP="build/SysAdmin Tool.app"
 BIN_NAME="SysAdminTool"
 
+# Универсальная сборка (Apple Silicon + Intel). Одну архитектуру можно задать так:
+#   ARCHS=arm64 ./build.sh
+ARCHS=(${ARCHS:-arm64 x86_64})
+MIN_MACOS=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Resources/Info.plist)
+
 mkdir -p .build
+BIN_STAGE=.build/universal
+rm -rf "$BIN_STAGE" && mkdir -p "$BIN_STAGE"
+
 build() { swift build -c release "$@" > .build/build.log 2>&1; }
 
-echo "==> Компиляция"
 SDK_ARGS=()
-if ! build; then
-    # В Command Line Tools без Xcode у новейшего SDK нет плагина макросов SwiftUI —
-    # пробуем более старые SDK.
-    ok=0
-    for sdk in $(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.sdk 2>/dev/null | sort -rV); do
-        echo "==> Повтор с SDK: $sdk"
-        if build --sdk "$sdk"; then SDK_ARGS=(--sdk "$sdk"); ok=1; break; fi
-    done
-    [ "$ok" = 1 ] || { grep -E "error:" .build/build.log | head -20; echo "Сборка не удалась (полный лог: .build/build.log)"; exit 1; }
-fi
-BIN_DIR=$(swift build -c release --show-bin-path "${SDK_ARGS[@]+"${SDK_ARGS[@]}"}")
+for arch in "${ARCHS[@]}"; do
+    TRIPLE=(--triple "$arch-apple-macosx$MIN_MACOS")
+    echo "==> Компиляция ($arch)"
+    if ! build "${TRIPLE[@]}" "${SDK_ARGS[@]+"${SDK_ARGS[@]}"}"; then
+        # В Command Line Tools без Xcode у новейшего SDK нет плагина макросов SwiftUI —
+        # пробуем более старые SDK (найденный SDK используется и для остальных архитектур).
+        [ ${#SDK_ARGS[@]} -eq 0 ] || { grep -E "error:" .build/build.log | head -20; echo "Сборка не удалась (полный лог: .build/build.log)"; exit 1; }
+        ok=0
+        for sdk in $(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.sdk 2>/dev/null | sort -rV); do
+            echo "==> Повтор с SDK: $sdk"
+            if build "${TRIPLE[@]}" --sdk "$sdk"; then SDK_ARGS=(--sdk "$sdk"); ok=1; break; fi
+        done
+        [ "$ok" = 1 ] || { grep -E "error:" .build/build.log | head -20; echo "Сборка не удалась (полный лог: .build/build.log)"; exit 1; }
+    fi
+    # Папка с результатом может быть общей для архитектур — сразу забираем бинарник.
+    BIN_DIR=$(swift build -c release --show-bin-path "${TRIPLE[@]}" "${SDK_ARGS[@]+"${SDK_ARGS[@]}"}")
+    cp "$BIN_DIR/$BIN_NAME" "$BIN_STAGE/$BIN_NAME-$arch"
+done
 
 echo "==> Упаковка .app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/$BIN_NAME" "$APP/Contents/MacOS/"
+lipo -create "$BIN_STAGE"/$BIN_NAME-* -output "$APP/Contents/MacOS/$BIN_NAME"
 cp Resources/Info.plist "$APP/Contents/"
 
 if [ ! -f Resources/AppIcon.icns ]; then
@@ -44,5 +58,5 @@ echo "==> Подпись (ad-hoc)"
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Resources/Info.plist)
 codesign --force --deep --sign - -r="designated => identifier \"$BUNDLE_ID\"" "$APP"
 
-echo "Готово: $APP"
+echo "Готово: $APP ($(lipo -archs "$APP/Contents/MacOS/$BIN_NAME"))"
 echo "Запуск: open \"$APP\""
