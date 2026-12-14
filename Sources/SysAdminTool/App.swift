@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - Навигация
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
-    case overview, wifi, lan
+    case overview, wifi, lan, discovery
     case ping, traceroute, mtr, speedtest, monitor, portscan
     case dns, whois, propagation, http, certs, mail, dnsbl
     case ipcalc, wol, converters
@@ -42,6 +42,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .overview: "Обзор сети"
         case .wifi: "Wi-Fi анализатор"
         case .lan: "Сканер LAN / ARP"
+        case .discovery: "Сервисы в сети"
         case .ping: "Ping"
         case .traceroute: "Traceroute"
         case .mtr: "MTR"
@@ -66,6 +67,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .overview: "network"
         case .wifi: "wifi"
         case .lan: "desktopcomputer"
+        case .discovery: "bonjour"
         case .ping: "waveform.path.ecg"
         case .traceroute: "point.topleft.down.to.point.bottomright.curvepath"
         case .mtr: "chart.bar.xaxis"
@@ -87,7 +89,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
 
     var section: String {
         switch self {
-        case .overview, .wifi, .lan: "Сеть"
+        case .overview, .wifi, .lan, .discovery: "Сеть"
         case .ping, .traceroute, .mtr, .portscan, .monitor, .speedtest: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .dnsbl, .certs: "DNS и веб"
         case .ipcalc, .wol, .converters: "Утилиты"
@@ -117,6 +119,7 @@ struct ContentView: View {
     @StateObject private var ipcalc = IPCalcModel()
     @StateObject private var wol = WOLModel()
     @StateObject private var converters = ConvertersModel()
+    @StateObject private var discovery = DiscoveryModel()
     @StateObject private var speedtest = SpeedTestModel()
     @StateObject private var certs = CertsModel()
     @StateObject private var monitor = MonitorModel()
@@ -145,6 +148,47 @@ struct ContentView: View {
         .task { monitor.resumeIfNeeded() }
         .task { await certs.autoCheckLoop() }
         .onChange(of: selection) { if let s = selection { lastTool = s.rawValue } }
+        .onReceive(ToolRouter.shared.$request.compactMap { $0 }) { handle($0) }
+    }
+
+    /// Действие из меню устройства: подставить адрес в нужный инструмент и открыть его.
+    private func handle(_ r: ToolRouter.Request) {
+        ToolRouter.shared.request = nil
+        switch r.action {
+        case .ping:
+            ping.stop()
+            ping.host = r.host
+            selection = .ping
+            ping.start()
+        case .mtr:
+            if mtr.running { mtr.stop() }
+            mtr.host = r.host
+            selection = .mtr
+            mtr.start()
+        case .portscan:
+            if ports.running { ports.stop() }
+            ports.host = r.host
+            if r.port > 0 {
+                ports.mode = .list
+                ports.list = String(r.port)
+            }
+            selection = .portscan
+            ports.start()
+        case .wake:
+            wol.mac = r.mac
+            if !r.name.isEmpty { wol.name = r.name }
+            selection = .wol
+            wol.wake(mac: r.mac, broadcast: wol.broadcast, port: wol.port, label: r.name.isEmpty ? r.mac : r.name)
+        case .monitor:
+            monitor.newKind = .ping
+            monitor.newAddress = r.host
+            monitor.add()
+            selection = .monitor
+        case .certs:
+            certs.newHost = r.port > 0 && r.port != 443 ? "\(r.host):\(r.port)" : r.host
+            certs.add()
+            selection = .certs
+        }
     }
 
     @ViewBuilder
@@ -164,6 +208,7 @@ struct ContentView: View {
         case .ipcalc: IPCalcView(model: ipcalc)
         case .wol: WOLView(model: wol)
         case .converters: ConvertersView(model: converters)
+        case .discovery: DiscoveryView(model: discovery)
         case .speedtest: SpeedTestView(model: speedtest)
         case .certs: CertsView(model: certs)
         case .monitor: MonitorView(model: monitor)

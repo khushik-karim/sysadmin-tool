@@ -1,7 +1,10 @@
 package local.sysadmintool.tools
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,7 +12,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +45,13 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import local.sysadmintool.core.IPv4
 import local.sysadmintool.core.NetInfo
+import local.sysadmintool.core.DeviceMenu
+import local.sysadmintool.core.Prefs
+import local.sysadmintool.ui.Orange
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import local.sysadmintool.core.fmt
 import local.sysadmintool.ui.Green
 import local.sysadmintool.ui.Mono
@@ -53,7 +73,13 @@ data class LanHost(
     val mac: String? = null,
     val openPorts: List<Int> = emptyList(),
     val tag: String? = null,
-)
+) {
+    /** Ключ истории: MAC, если он известен (Android ≤ 9), иначе IP-адрес. */
+    val historyKey get() = mac?.lowercase() ?: ip
+}
+
+/** Устройство, которое уже встречалось в сети. */
+data class KnownDevice(val key: String, val ip: String, val mac: String?, val name: String?, val first: Long, val last: Long)
 
 /**
  * Android 10+ не даёт приложениям читать таблицу ARP (/proc/net/arp, ip neigh), поэтому
@@ -70,6 +96,53 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
     var status by mutableStateOf("")
     val hosts = mutableStateListOf<LanHost>()
     private var job: Job? = null
+    private val prefs = Prefs(ctx)
+    val history = mutableStateMapOf<String, KnownDevice>().apply {
+        prefs.objects("lan.history")?.forEach { o ->
+            val k = KnownDevice(o.getString("key"), o.getString("ip"), o.optString("mac").ifEmpty { null },
+                o.optString("name").ifEmpty { null }, o.getLong("first"), o.getLong("last"))
+            put(k.key, k)
+        }
+    }
+    /** Новые устройства в этом запуске приложения. */
+    val newKeys = mutableStateListOf<String>()
+    var showHistory by mutableStateOf(false)
+
+    fun isNew(h: LanHost) = h.historyKey in newKeys
+
+    private fun saveHistory() = prefs.setObjects("lan.history", history.values.map {
+        JSONObject().put("key", it.key).put("ip", it.ip).put("mac", it.mac ?: "").put("name", it.name ?: "")
+            .put("first", it.first).put("last", it.last)
+    })
+
+    /** Первое сканирование только наполняет историю; дальше незнакомые устройства помечаются «Новое». */
+    private fun remember() {
+        val firstRun = history.isEmpty()
+        val now = System.currentTimeMillis()
+        for (h in hosts) {
+            if (h.via == "self") continue
+            val k = h.historyKey
+            val old = history[k]
+            val name = h.name ?: h.tag?.takeIf { it != "шлюз" }
+            history[k] = old?.copy(ip = h.ip, mac = h.mac ?: old.mac, name = name ?: old.name, last = now)
+                ?: KnownDevice(k, h.ip, h.mac, name, now, now).also { if (!firstRun && k !in newKeys) newKeys += k }
+        }
+        saveHistory()
+    }
+
+    fun forget(key: String) { history.remove(key); newKeys.remove(key); saveHistory() }
+    fun clearHistory() { history.clear(); newKeys.clear(); saveHistory() }
+
+    fun report(): String = buildString {
+        append("Устройства локальной сети $subnet\n$status\n\n")
+        hosts.forEach { h ->
+            append(h.ip.padEnd(16))
+            append(listOfNotNull(h.tag, h.name, h.mac, h.openPorts.takeIf { it.isNotEmpty() }?.joinToString(prefix = "порты ")).joinToString("  "))
+            if (isNew(h)) append("  [НОВОЕ]")
+            append("\n")
+        }
+        if (history.isNotEmpty()) append("\nИстория: известно устройств ${history.size}\n")
+    }
 
     private val ownIps by lazy { NetInfo.interfaces().flatMap { i -> i.ipv4.map { it.address } }.toSet() }
 
@@ -127,6 +200,7 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
                 }
             }
             named.forEach { it.join() }
+            remember()
             status = "Найдено ${hosts.size} устройств за ${((System.currentTimeMillis() - t0) / 1000.0).fmt()} с в $subnet"
             running = false
         }
@@ -189,15 +263,26 @@ fun LanScreen(s: LanState) {
             RunButton(s.running, { s.start() }, { s.stop() }, "Скан")
         }
         if (s.total > 0) LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth())
-        if (s.status.isNotEmpty()) Text(s.status, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s.status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            if (s.newKeys.isNotEmpty()) Text("новых: ${s.newKeys.size}  ", color = Orange, style = MaterialTheme.typography.labelMedium)
+            TextButton(onClick = { s.showHistory = true }) {
+                Icon(Icons.Filled.History, null); Text(" История (${s.history.size})")
+            }
+        }
+        if (s.showHistory) LanHistoryDialog(s)
 
         SectionCard(modifier = Modifier.weight(1f, fill = false)) {
             LazyColumn {
                 items(s.hosts, key = { it.ip }) { h ->
-                    Column(Modifier.padding(vertical = 6.dp)) {
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                    DeviceMenu(menu, { menu = false }, h.ip, h.mac, h.name)
+                    Column(Modifier.fillMaxWidth().clickable { menu = true }.padding(vertical = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("● ", color = Green)
                             Text(h.ip, fontFamily = Mono, modifier = Modifier.weight(1f))
+                            if (s.isNew(h)) Text("Новое  ", color = Orange, style = MaterialTheme.typography.labelMedium)
                             h.tag?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
                             Text(
                                 if (h.via == "self") "" else "  ${h.ms?.fmt(0) ?: "?"} мс",
@@ -214,6 +299,7 @@ fun LanScreen(s: LanState) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 18.dp),
                         )
                     }
+                    }
                     HorizontalDivider()
                 }
             }
@@ -223,8 +309,44 @@ fun LanScreen(s: LanState) {
             )
         }
         Text(
-            "Android 10+ не даёт приложениям видеть MAC-адреса соседей; устройства без открытых портов, не отвечающие на ping, могут не найтись.",
+            "Нажмите на устройство — действия. Android 10+ не даёт приложениям видеть MAC-адреса соседей, поэтому история ведётся по IP; устройства без открытых портов, не отвечающие на ping, могут не найтись.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun LanHistoryDialog(s: LanState) {
+    val df = remember { SimpleDateFormat("d MMM HH:mm", Locale("ru")) }
+    var confirm by remember { mutableStateOf(false) }
+    val online = s.hosts.map { it.historyKey }.toSet()
+    AlertDialog(
+        onDismissRequest = { s.showHistory = false },
+        title = { Text("История устройств (${s.history.size})") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                items(s.history.values.sortedByDescending { it.last }, key = { it.key }) { d ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                        Text("● ", color = if (d.key in online) Green else Color.Gray)
+                        Column(Modifier.weight(1f)) {
+                            Text(d.name ?: d.ip, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                listOfNotNull(d.ip.takeIf { d.name != null }, d.mac).joinToString(" · ") +
+                                    "\nвпервые ${df.format(Date(d.first))}, последний раз ${df.format(Date(d.last))}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { s.forget(d.key) }) { Icon(Icons.Filled.Delete, "Забыть", tint = Color.Gray) }
+                    }
+                    HorizontalDivider()
+                }
+                if (s.history.isEmpty()) item { Text("История пуста: она начнётся после первого сканирования.") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { s.showHistory = false }) { Text("Готово") } },
+        dismissButton = {
+            if (confirm) TextButton(onClick = { s.clearHistory(); confirm = false }) { Text("Точно очистить?", color = Orange) }
+            else TextButton(onClick = { confirm = true }, enabled = s.history.isNotEmpty()) { Text("Очистить") }
+        },
+    )
 }

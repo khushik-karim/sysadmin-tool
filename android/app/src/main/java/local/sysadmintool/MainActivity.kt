@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -52,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +69,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
+import local.sysadmintool.tools.DiscoveryScreen
+import local.sysadmintool.tools.DiscoveryState
 import local.sysadmintool.tools.SpeedTestScreen
 import local.sysadmintool.tools.SpeedTestState
 import local.sysadmintool.tools.CertsScreen
@@ -109,6 +113,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     OVERVIEW("Обзор сети", "Интерфейсы, шлюз, DNS, внешний IP", Icons.Filled.Hub, "Сеть"),
     WIFI("Wi-Fi анализатор", "Сигнал, сети вокруг, загрузка каналов", Icons.Filled.Wifi, "Сеть"),
     LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
+    DISCOVERY("Сервисы в сети", "Принтеры, Chromecast, AirPlay, NAS: Bonjour и UPnP", Icons.Filled.Cast, "Сеть"),
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
     TRACE("Traceroute", "Маршрут до узла по хопам", Icons.Filled.Route, "Диагностика"),
     MTR("MTR", "Потери и задержка на каждом участке маршрута", Icons.Filled.Timeline, "Диагностика"),
@@ -142,6 +147,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val mail = MailState(app, viewModelScope)
     val ipcalc = IpCalcState()
     val wol = WolState(app)
+    val discovery = DiscoveryState(app, viewModelScope)
     val speedtest = SpeedTestState(viewModelScope)
     val certs = CertsState(app, viewModelScope)
     val monitor = MonitorState(app, viewModelScope)
@@ -190,6 +196,38 @@ fun App(vm: AppViewModel = viewModel()) {
     val tool = current?.let { Tool.valueOf(it) }
     BackHandler(enabled = tool != null) { current = null }
 
+    // Действия из меню устройства: подставить адрес в инструмент и открыть его.
+    val req = local.sysadmintool.core.ToolRouter.request
+    LaunchedEffect(req) {
+        val r = req ?: return@LaunchedEffect
+        local.sysadmintool.core.ToolRouter.request = null
+        when (r.action) {
+            local.sysadmintool.core.ToolRouter.Action.PING -> {
+                vm.ping.stop(); vm.ping.host = r.host; vm.ping.start(); current = Tool.PING.name
+            }
+            local.sysadmintool.core.ToolRouter.Action.MTR -> {
+                vm.mtr.stop(); vm.mtr.host = r.host; vm.mtr.start(); current = Tool.MTR.name
+            }
+            local.sysadmintool.core.ToolRouter.Action.PORTSCAN -> {
+                if (vm.ports.running) vm.ports.stop()
+                vm.ports.host = r.host
+                if (r.port > 0) { vm.ports.mode = local.sysadmintool.tools.PortScanState.Mode.LIST; vm.ports.list = r.port.toString() }
+                vm.ports.start(); current = Tool.PORTS.name
+            }
+            local.sysadmintool.core.ToolRouter.Action.WAKE -> {
+                vm.wol.mac = r.mac
+                if (r.name.isNotEmpty()) vm.wol.name = r.name
+                current = Tool.WOL.name
+                vm.wol.send(vm.wol.current())
+            }
+            local.sysadmintool.core.ToolRouter.Action.MONITOR -> {
+                vm.monitor.newKind = local.sysadmintool.tools.MonTarget.Kind.PING
+                vm.monitor.newAddress = r.host
+                vm.monitor.add(); current = Tool.MONITOR.name
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -218,6 +256,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 Tool.MAIL -> MailScreen(vm.mail)
                 Tool.IPCALC -> IpCalcScreen(vm.ipcalc)
                 Tool.WOL -> WolScreen(vm.wol)
+                Tool.DISCOVERY -> DiscoveryScreen(vm.discovery)
                 Tool.SPEEDTEST -> SpeedTestScreen(vm.speedtest)
                 Tool.CERTS -> CertsScreen(vm.certs)
                 Tool.MONITOR -> MonitorScreen(vm.monitor)

@@ -8,14 +8,28 @@ struct LANHost: Identifiable, Hashable {
     var iface: String
     var hostname: String = ""
     var alive = false
+    var isNew = false
 
     var sortKey: UInt32 { IPv4Calc.parse(ip) ?? 0 }
+    var vendor: String { OUI.describe(mac) }
+}
+
+/// Устройство, которое уже встречалось в сети (история хранится по MAC-адресу).
+struct KnownDevice: Codable, Identifiable, Hashable {
+    var id: String { mac }
+    let mac: String
+    var ip: String
+    var name: String
+    let firstSeen: Date
+    var lastSeen: Date
     var vendor: String { OUI.describe(mac) }
 }
 
 @MainActor
 final class LANModel: ObservableObject {
     @Published var hosts: [LANHost] = []
+    @Published var history: [String: KnownDevice] = Store.load("lan.history", as: [String: KnownDevice].self) ?? [:]
+    @Published var showHistory = false
     @Published var subnet = ""
     @Published var sweeping = false
     @Published var progress = 0
@@ -79,6 +93,7 @@ final class LANModel: ObservableObject {
             if let old = known[e.ip], old.mac == e.mac {
                 h.hostname = old.hostname
                 h.alive = old.alive
+                h.isNew = old.isNew
             }
             if e.ip == gateway, h.hostname.isEmpty { h.hostname = "шлюз" }
             if ownIPs.contains(e.ip) { h.hostname = "этот Mac"; h.alive = true }
@@ -94,6 +109,67 @@ final class LANModel: ObservableObject {
         hosts = Array(found.values).sorted(using: sortOrder)
         status = "Устройств в ARP-таблице: \(hosts.count)" + proxyNote
         await resolveNames()
+        remember()
+    }
+
+    var newCount: Int { hosts.filter(\.isNew).count }
+
+    private static func validMAC(_ m: String) -> Bool {
+        WakeOnLAN.macBytes(m) != nil && m != "00:00:00:00:00:00" && m != "ff:ff:ff:ff:ff:ff"
+    }
+
+    /// Новые устройства в этом запуске приложения (метка «Новое» держится до перезапуска).
+    private var seenThisSession: Set<String> = []
+
+    /// Обновить историю: новые MAC помечаются «Новое». Первое сканирование только наполняет историю.
+    private func remember() {
+        let firstRun = history.isEmpty
+        let now = Date()
+        for i in hosts.indices {
+            let h = hosts[i]
+            guard Self.validMAC(h.mac) else { continue }
+            if var k = history[h.mac] {
+                k.ip = h.ip
+                k.lastSeen = now
+                if !h.hostname.isEmpty, h.hostname != "шлюз" { k.name = h.hostname }
+                history[h.mac] = k
+                hosts[i].isNew = seenThisSession.contains(h.mac)
+            } else {
+                history[h.mac] = KnownDevice(mac: h.mac, ip: h.ip, name: h.hostname == "шлюз" ? "" : h.hostname,
+                                             firstSeen: now, lastSeen: now)
+                if !firstRun {
+                    hosts[i].isNew = true
+                    seenThisSession.insert(h.mac)
+                }
+            }
+        }
+        Store.save("lan.history", history)
+    }
+
+    func forget(_ mac: String) {
+        history[mac] = nil
+        Store.save("lan.history", history)
+    }
+
+    func clearHistory() {
+        history = [:]
+        seenThisSession = []
+        for i in hosts.indices { hosts[i].isNew = false }
+        Store.save("lan.history", history)
+    }
+
+    var report: String {
+        var out = "Устройства локальной сети \(subnet)\n"
+        if let s = status { out += s + "\n" }
+        out += "\n"
+        let pad = { (s: String, n: Int) in s.padding(toLength: max(n, s.count), withPad: " ", startingAt: 0) }
+        for h in hosts.sorted(by: { $0.sortKey < $1.sortKey }) {
+            out += pad(h.ip, 16) + pad(h.mac, 19) + pad(h.vendor, 26) + h.hostname + (h.isNew ? "  [НОВОЕ]" : "") + "\n"
+        }
+        if !history.isEmpty {
+            out += "\nИстория: известно устройств \(history.count)\n"
+        }
+        return out
     }
 
     /// Любое подключение к узлу LAN вызывает системный запрос доступа к локальной сети.
@@ -198,7 +274,7 @@ struct LANView: View {
     @ObservedObject var model: LANModel
 
     var body: some View {
-        ToolPage(tool: .lan, subtitle: "Поиск устройств в локальной сети (ARP-sweep + ARP-таблица)") {
+        ToolPage(tool: .lan, subtitle: "Поиск устройств в локальной сети (ARP-sweep + ARP-таблица)", report: { model.report }) {
             HStack(spacing: 10) {
                 Text("Подсеть:")
                 TextField("192.168.1.0/24", text: $model.subnet)
@@ -213,8 +289,24 @@ struct LANView: View {
                 }
                 .disabled(model.sweeping)
                 Spacer()
+                Button {
+                    model.showHistory = true
+                } label: {
+                    Label("История (\(model.history.count))", systemImage: "clock.arrow.circlepath")
+                }
             }
-            if let s = model.status { Text(s).foregroundStyle(.secondary) }
+            HStack {
+                if let s = model.status { Text(s).foregroundStyle(.secondary) }
+                if model.newCount > 0 {
+                    Text("новых: \(model.newCount)")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.orange.opacity(0.2)))
+                        .foregroundStyle(.orange)
+                }
+                Spacer()
+                Text("Правый клик по устройству — действия").font(.caption).foregroundStyle(.secondary)
+            }
             if model.needsPermission {
                 HStack {
                     Image(systemName: "lock.shield").foregroundStyle(.orange)
@@ -248,14 +340,90 @@ struct LANView: View {
                         .help(h.vendor)
                 }
                 .width(min: 120, ideal: 170)
-                TableColumn("Имя", value: \.hostname) { h in Text(h.hostname).textSelection(.enabled) }
+                TableColumn("Имя", value: \.hostname) { h in
+                    HStack(spacing: 6) {
+                        Text(h.hostname).textSelection(.enabled)
+                        if h.isNew {
+                            Text("Новое")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Capsule().fill(Color.orange.opacity(0.2)))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
                 TableColumn("Интерфейс", value: \.iface).width(80)
             }
+            .contextMenu(forSelectionType: LANHost.ID.self) { ids in
+                if let ip = ids.first, let h = model.hosts.first(where: { $0.ip == ip }) {
+                    DeviceMenu(ip: h.ip, mac: h.mac, name: h.hostname)
+                }
+            }
             .onChange(of: model.sortOrder) { model.hosts.sort(using: model.sortOrder) }
+            .sheet(isPresented: $model.showHistory) { LANHistorySheet(model: model) }
         }
         .task {
             await model.detectSubnet()
             if model.hosts.isEmpty { await model.readARP() }
+        }
+    }
+}
+
+struct LANHistorySheet: View {
+    @ObservedObject var model: LANModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmClear = false
+
+    private var rows: [KnownDevice] { model.history.values.sorted { $0.lastSeen > $1.lastSeen } }
+    private var online: Set<String> { Set(model.hosts.map(\.mac)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("История устройств").font(.title2.bold())
+                Spacer()
+                Text("Всего: \(rows.count)").foregroundStyle(.secondary)
+            }
+            Text("Устройства запоминаются по MAC-адресу при каждом сканировании; которых раньше не было, помечаются «Новое». Телефоны с «частным адресом Wi-Fi» могут появляться под новым MAC.")
+                .font(.caption).foregroundStyle(.secondary)
+            Table(rows) {
+                TableColumn("") { d in
+                    Circle().fill(online.contains(d.mac) ? Color.green : Color.gray.opacity(0.4)).frame(width: 8, height: 8)
+                }
+                .width(12)
+                TableColumn("Имя") { d in Text(d.name.isEmpty ? "—" : d.name) }
+                TableColumn("Последний IP") { d in Text(d.ip).font(.system(.body, design: .monospaced)) }
+                    .width(min: 110, ideal: 120)
+                TableColumn("MAC") { d in Text(d.mac).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
+                    .width(min: 140, ideal: 150)
+                TableColumn("Производитель") { d in Text(d.vendor).lineLimit(1).help(d.vendor) }
+                TableColumn("Впервые") { d in Text(d.firstSeen.formatted(date: .abbreviated, time: .shortened)) }
+                TableColumn("Последний раз") { d in Text(d.lastSeen.formatted(date: .abbreviated, time: .shortened)) }
+                TableColumn("") { d in
+                    Button { model.forget(d.mac) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .help("Забыть устройство")
+                }
+                .width(24)
+            }
+            .contextMenu(forSelectionType: KnownDevice.ID.self) { ids in
+                if let mac = ids.first, let d = model.history[mac] {
+                    DeviceMenu(ip: d.ip, mac: d.mac, name: d.name)
+                }
+            }
+            HStack {
+                Button("Очистить историю", role: .destructive) { confirmClear = true }
+                    .disabled(rows.isEmpty)
+                Spacer()
+                Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 860, minHeight: 480)
+        .confirmationDialog("Очистить историю устройств?", isPresented: $confirmClear) {
+            Button("Очистить", role: .destructive) { model.clearHistory() }
+        } message: {
+            Text("Все известные устройства будут забыты; следующее сканирование начнёт историю заново.")
         }
     }
 }

@@ -20,6 +20,14 @@ struct NetInterface: Identifiable, Hashable {
 }
 
 enum NetInfo {
+    /// Частный IPv4 (RFC 1918), link-local или CGNAT — адреса локальных сетей.
+    nonisolated static func isPrivateIPv4(_ ip: String) -> Bool {
+        let o = ip.split(separator: ".").compactMap { Int($0) }
+        guard o.count == 4 else { return false }
+        return o[0] == 10 || (o[0] == 172 && (16...31).contains(o[1])) || (o[0] == 192 && o[1] == 168)
+            || (o[0] == 169 && o[1] == 254) || (o[0] == 100 && (64...127).contains(o[1]))
+    }
+
     /// Список интерфейсов через getifaddrs.
     static func interfaces() -> [NetInterface] {
         var ptr: UnsafeMutablePointer<ifaddrs>?
