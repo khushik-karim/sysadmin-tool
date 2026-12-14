@@ -253,15 +253,20 @@ class DiscoveryState(private val ctx: Context, private val scope: CoroutineScope
             try {
                 nsd.resolveService(info, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(i: NsdServiceInfo, e: Int) { if (cont.isActive) cont.resume(null) }
-                    override fun onServiceResolved(i: NsdServiceInfo) {
+                    override fun onServiceResolved(i: NsdServiceInfo) = try {
                         val addr = if (Build.VERSION.SDK_INT >= 34) i.hostAddresses.firstOrNull { it is Inet4Address } ?: i.hostAddresses.firstOrNull() else i.host
-                        val txt = i.attributes.entries.sortedBy { it.key }.take(8).joinToString("  ") { (k, v) ->
+                        // attributes — ArrayMap: копировать его entrySet нельзя (UnsupportedOperationException), только перебирать.
+                        val pairs = mutableListOf<Pair<String, ByteArray?>>()
+                        for (e in i.attributes) pairs += e.key to e.value
+                        val txt = pairs.sortedBy { it.first }.take(8).joinToString("  ") { (k, v) ->
                             val s = v?.let { String(it).take(40) }.orEmpty(); if (s.isEmpty()) k else "$k=$s"
                         }
                         val type = i.serviceType.trim('.').removeSuffix(".local").let { if (it.startsWith("_")) it else "_$it" } + "."
                         val res = FoundService("Bonjour", i.serviceName, type, addr?.hostName?.takeIf { it != addr.hostAddress }.orEmpty(),
                             addr?.hostAddress.orEmpty(), i.port, txt)
-                        if (cont.isActive) cont.resume(res)
+                        if (cont.isActive) cont.resume(res) else Unit
+                    } catch (e: Exception) {
+                        if (cont.isActive) cont.resume(null) else Unit
                     }
                 })
             } catch (e: Exception) { if (cont.isActive) cont.resume(null) }

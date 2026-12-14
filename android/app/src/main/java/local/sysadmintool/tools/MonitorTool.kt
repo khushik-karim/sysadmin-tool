@@ -93,8 +93,12 @@ object MonProbe {
     suspend fun check(t: MonTarget): Pair<Double?, String?> = when (t.kind) {
         MonTarget.Kind.PING -> {
             val v6 = Validator.isIPv6(t.address)
+            val t0 = System.nanoTime()
             val r = Shell.run(if (v6) "/system/bin/ping6" else "/system/bin/ping", "-c", "1", "-W", "3", t.address)
+            val wall = (System.nanoTime() - t0) / 1e6
+            // Некоторые сети (и эмулятор) портят метку времени в ответе — тогда берём время запуска ping.
             val ms = Regex("time[=<]([\\d.]+) ?ms").find(r.output)?.groupValues?.get(1)?.toDoubleOrNull()
+                ?.let { if (it > wall + 50) wall else it }
             when {
                 ms != null -> ms to null
                 "unknown host" in r.output.lowercase() -> null to "имя не найдено"
@@ -115,9 +119,14 @@ object MonProbe {
             c.connectTimeout = 8000; c.readTimeout = 10000
             c.setRequestProperty("User-Agent", "SysAdminTool/1.2 monitor (Android)")
             val code = c.responseCode
-            c.inputStream.use { it.readBytes() }
-            c.disconnect()
-            if (code < 400) (System.nanoTime() - t0) / 1e6 to null else null to "HTTP $code"
+            if (code >= 400) {
+                c.disconnect()
+                null to "HTTP $code"
+            } else {
+                c.inputStream.use { it.readBytes() }
+                c.disconnect()
+                (System.nanoTime() - t0) / 1e6 to null
+            }
         } catch (e: java.io.IOException) {
             null to (Regex("HTTP (\\d+)").find(e.message.orEmpty())?.value ?: e.javaClass.simpleName.removeSuffix("Exception").ifEmpty { "ошибка" })
         } catch (e: Exception) { null to (e.message ?: "ошибка") }

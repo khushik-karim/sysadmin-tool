@@ -331,8 +331,10 @@ private fun LanHistoryDialog(s: LanState) {
                         Column(Modifier.weight(1f)) {
                             Text(d.name ?: d.ip, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                listOfNotNull(d.ip.takeIf { d.name != null }, d.mac).joinToString(" · ") +
-                                    "\nвпервые ${df.format(Date(d.first))}, последний раз ${df.format(Date(d.last))}",
+                                listOfNotNull(
+                                    listOfNotNull(d.ip.takeIf { d.name != null }, d.mac).joinToString(" · ").ifEmpty { null },
+                                    "впервые ${df.format(Date(d.first))}, последний раз ${df.format(Date(d.last))}",
+                                ).joinToString("\n"),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
