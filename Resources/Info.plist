@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>ru</string>
+    <key>CFBundleExecutable</key><string>SysAdminTool</string>
+    <key>CFBundleIdentifier</key><string>local.sysadmintool.app</string>
+    <key>CFBundleName</key><string>SysAdmin Tool</string>
+    <key>CFBundleDisplayName</key><string>SysAdmin Tool</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>macOS требует доступ к геолокации, чтобы показывать имена Wi-Fi сетей (SSID/BSSID) в анализаторе.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>macOS требует доступ к геолокации, чтобы показывать имена Wi-Fi сетей (SSID/BSSID) в анализаторе.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Нужен для сканирования портов и устройств в локальной сети.</string>
+</dict>
+</plist>

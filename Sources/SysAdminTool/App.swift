@@ -1,0 +1,138 @@
+import SwiftUI
+import AppKit
+
+@main
+struct SysAdminToolApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        WindowGroup("SysAdmin Tool") {
+            ContentView()
+                .frame(minWidth: 1050, minHeight: 680)
+        }
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+// MARK: - Навигация
+
+enum Tool: String, CaseIterable, Identifiable, Hashable {
+    case overview, wifi, lan
+    case ping, traceroute, portscan
+    case dns, whois, http
+    case ipcalc, wol
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview: "Обзор сети"
+        case .wifi: "Wi-Fi анализатор"
+        case .lan: "Сканер LAN / ARP"
+        case .ping: "Ping"
+        case .traceroute: "Traceroute"
+        case .portscan: "Сканер портов"
+        case .dns: "DNS Lookup"
+        case .whois: "Whois"
+        case .http: "HTTP / SSL"
+        case .ipcalc: "IP калькулятор"
+        case .wol: "Wake-on-LAN"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .overview: "network"
+        case .wifi: "wifi"
+        case .lan: "desktopcomputer"
+        case .ping: "waveform.path.ecg"
+        case .traceroute: "point.topleft.down.to.point.bottomright.curvepath"
+        case .portscan: "door.left.hand.open"
+        case .dns: "globe"
+        case .whois: "person.text.rectangle"
+        case .http: "lock.shield"
+        case .ipcalc: "function"
+        case .wol: "power"
+        }
+    }
+
+    var section: String {
+        switch self {
+        case .overview, .wifi, .lan: "Сеть"
+        case .ping, .traceroute, .portscan: "Диагностика"
+        case .dns, .whois, .http: "DNS и веб"
+        case .ipcalc, .wol: "Утилиты"
+        }
+    }
+
+    static let sections = ["Сеть", "Диагностика", "DNS и веб", "Утилиты"]
+}
+
+struct ContentView: View {
+    @AppStorage("lastTool") private var lastTool = Tool.overview.rawValue
+    @State private var selection: Tool?
+
+    // Модели живут на уровне окна, чтобы процессы (ping и т.п.)
+    // не прерывались при переключении инструментов.
+    @StateObject private var overview = OverviewModel()
+    @StateObject private var wifi = WiFiModel()
+    @StateObject private var lan = LANModel()
+    @StateObject private var ping = PingModel()
+    @StateObject private var trace = TracerouteModel()
+    @StateObject private var ports = PortScanModel()
+    @StateObject private var dns = DNSModel()
+    @StateObject private var whois = WhoisModel()
+    @StateObject private var http = HTTPModel()
+    @StateObject private var ipcalc = IPCalcModel()
+    @StateObject private var wol = WOLModel()
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                ForEach(Tool.sections, id: \.self) { section in
+                    Section(section) {
+                        ForEach(Tool.allCases.filter { $0.section == section }) { tool in
+                            Label(tool.title, systemImage: tool.icon).tag(tool)
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+        } detail: {
+            detail(for: selection ?? .overview)
+                .navigationTitle((selection ?? .overview).title)
+        }
+        .onAppear { selection = Tool(rawValue: lastTool) ?? .overview }
+        .onChange(of: selection) { if let s = selection { lastTool = s.rawValue } }
+    }
+
+    @ViewBuilder
+    private func detail(for tool: Tool) -> some View {
+        switch tool {
+        case .overview: OverviewView(model: overview)
+        case .wifi: WiFiView(model: wifi)
+        case .lan: LANView(model: lan)
+        case .ping: PingView(model: ping)
+        case .traceroute: TracerouteView(model: trace)
+        case .portscan: PortScanView(model: ports)
+        case .dns: DNSView(model: dns)
+        case .whois: WhoisView(model: whois)
+        case .http: HTTPView(model: http)
+        case .ipcalc: IPCalcView(model: ipcalc)
+        case .wol: WOLView(model: wol)
+        }
+    }
+}
