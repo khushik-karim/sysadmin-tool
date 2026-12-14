@@ -1,5 +1,7 @@
 # SysAdmin Tool
 
+[![Последний релиз](https://img.shields.io/github/v/release/khushik-karim/sysadmin-tool?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/khushik-karim/sysadmin-tool/releases/latest)
+
 Нативные приложения с набором инструментов системного администратора:
 
 - **macOS** — SwiftUI (корень репозитория);
