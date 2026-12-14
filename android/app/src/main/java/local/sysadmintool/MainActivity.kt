@@ -1,0 +1,222 @@
+package local.sysadmintool
+
+import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SettingsEthernet
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import local.sysadmintool.tools.DnsScreen
+import local.sysadmintool.tools.DnsState
+import local.sysadmintool.tools.HttpScreen
+import local.sysadmintool.tools.HttpState
+import local.sysadmintool.tools.IpCalcScreen
+import local.sysadmintool.tools.IpCalcState
+import local.sysadmintool.tools.LanScreen
+import local.sysadmintool.tools.LanState
+import local.sysadmintool.tools.OverviewScreen
+import local.sysadmintool.tools.OverviewState
+import local.sysadmintool.tools.PingScreen
+import local.sysadmintool.tools.PingState
+import local.sysadmintool.tools.PortScanScreen
+import local.sysadmintool.tools.PortScanState
+import local.sysadmintool.tools.TraceScreen
+import local.sysadmintool.tools.TraceState
+import local.sysadmintool.tools.WhoisScreen
+import local.sysadmintool.tools.WhoisState
+import local.sysadmintool.tools.WifiScreen
+import local.sysadmintool.tools.WifiState
+import local.sysadmintool.tools.WolScreen
+import local.sysadmintool.tools.WolState
+
+enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, val section: String) {
+    OVERVIEW("Обзор сети", "Интерфейсы, шлюз, DNS, внешний IP", Icons.Filled.Hub, "Сеть"),
+    WIFI("Wi-Fi анализатор", "Сигнал, сети вокруг, загрузка каналов", Icons.Filled.Wifi, "Сеть"),
+    LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
+    PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
+    TRACE("Traceroute", "Маршрут до узла по хопам", Icons.Filled.Route, "Диагностика"),
+    PORTS("Сканер портов", "TCP connect-сканирование", Icons.Filled.SettingsEthernet, "Диагностика"),
+    DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
+    WHOIS("Whois", "Данные о домене, IP или AS", Icons.Filled.Person, "DNS и веб"),
+    HTTP("HTTP / SSL", "Ответ, заголовки, тайминги, сертификаты", Icons.Filled.Security, "DNS и веб"),
+    IPCALC("IP калькулятор", "Подсети IPv4 / IPv6", Icons.Filled.Calculate, "Утилиты"),
+    WOL("Wake-on-LAN", "Включение компьютеров по сети", Icons.Filled.PowerSettingsNew, "Утилиты"),
+}
+
+/** Состояния инструментов живут в ViewModel: ping и сканы не прерываются при навигации и повороте. */
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val overview = OverviewState(app, viewModelScope)
+    val wifi = WifiState(app, viewModelScope)
+    val lan = LanState(app, viewModelScope)
+    val ping = PingState(viewModelScope)
+    val trace = TraceState(viewModelScope)
+    val ports = PortScanState(viewModelScope)
+    val dns = DnsState(app, viewModelScope)
+    val whois = WhoisState(viewModelScope)
+    val http = HttpState(viewModelScope)
+    val ipcalc = IpCalcState()
+    val wol = WolState(app)
+
+    override fun onCleared() {
+        ping.stop()
+        wifi.stopMonitoring()
+    }
+}
+
+private val AppColors = darkColorScheme(
+    primary = Color(0xFF4DA3FF),
+    onPrimary = Color(0xFF00213F),
+    primaryContainer = Color(0xFF0D4A85),
+    secondary = Color(0xFF8AB4F8),
+    background = Color(0xFF101418),
+    surface = Color(0xFF101418),
+    surfaceContainer = Color(0xFF1B2026),
+    surfaceContainerHigh = Color(0xFF242A31),
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = AppColors) { App() }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun App(vm: AppViewModel = viewModel()) {
+    var current by rememberSaveable { mutableStateOf<String?>(null) }
+    val tool = current?.let { Tool.valueOf(it) }
+    BackHandler(enabled = tool != null) { current = null }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(tool?.title ?: "SysAdmin Tool", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    if (tool != null) IconButton(onClick = { current = null }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when (tool) {
+                null -> Home { current = it.name }
+                Tool.OVERVIEW -> OverviewScreen(vm.overview)
+                Tool.WIFI -> WifiScreen(vm.wifi)
+                Tool.LAN -> LanScreen(vm.lan)
+                Tool.PING -> PingScreen(vm.ping)
+                Tool.TRACE -> TraceScreen(vm.trace)
+                Tool.PORTS -> PortScanScreen(vm.ports)
+                Tool.DNS -> DnsScreen(vm.dns)
+                Tool.WHOIS -> WhoisScreen(vm.whois)
+                Tool.HTTP -> HttpScreen(vm.http)
+                Tool.IPCALC -> IpCalcScreen(vm.ipcalc)
+                Tool.WOL -> WolScreen(vm.wol)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Home(open: (Tool) -> Unit) {
+    val sections = Tool.entries.groupBy { it.section }
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        sections.forEach { (section, tools) ->
+            item {
+                Text(
+                    section, style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                )
+            }
+            items(tools) { t -> ToolRow(t) { open(t) } }
+        }
+    }
+}
+
+@Composable
+private fun ToolRow(t: Tool, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).padding(0.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Icon(t.icon, null, tint = Color.White, modifier = Modifier.padding(8.dp).size(24.dp))
+                }
+            }
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(t.title, style = MaterialTheme.typography.titleMedium)
+                Text(t.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

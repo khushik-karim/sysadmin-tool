@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Глобус «сеть» в безопасной зоне адаптивной иконки (66dp из 108dp) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="30" android:translateY="30">
+        <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.2"
+            android:pathData="M24,2a22,22 0,1 0,0.01 0z" />
+        <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="3"
+            android:pathData="M24,2C15,10 15,38 24,46M24,2C33,10 33,38 24,46M24,2V46M2,24H46M5.5,13H42.5M5.5,35H42.5" />
+    </group>
+</vector>
