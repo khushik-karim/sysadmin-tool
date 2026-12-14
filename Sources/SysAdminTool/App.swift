@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, lan
-    case ping, traceroute, mtr, monitor, portscan
+    case ping, traceroute, mtr, speedtest, monitor, portscan
     case dns, whois, propagation, http, certs, mail, dnsbl
     case ipcalc, wol, converters
 
@@ -45,6 +45,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .ping: "Ping"
         case .traceroute: "Traceroute"
         case .mtr: "MTR"
+        case .speedtest: "Тест скорости"
         case .monitor: "Мониторинг"
         case .portscan: "Сканер портов"
         case .dns: "DNS Lookup"
@@ -68,6 +69,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .ping: "waveform.path.ecg"
         case .traceroute: "point.topleft.down.to.point.bottomright.curvepath"
         case .mtr: "chart.bar.xaxis"
+        case .speedtest: "speedometer"
         case .monitor: "heart.text.square"
         case .portscan: "door.left.hand.open"
         case .dns: "globe"
@@ -86,7 +88,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     var section: String {
         switch self {
         case .overview, .wifi, .lan: "Сеть"
-        case .ping, .traceroute, .mtr, .portscan, .monitor: "Диагностика"
+        case .ping, .traceroute, .mtr, .portscan, .monitor, .speedtest: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .dnsbl, .certs: "DNS и веб"
         case .ipcalc, .wol, .converters: "Утилиты"
         }
@@ -115,6 +117,7 @@ struct ContentView: View {
     @StateObject private var ipcalc = IPCalcModel()
     @StateObject private var wol = WOLModel()
     @StateObject private var converters = ConvertersModel()
+    @StateObject private var speedtest = SpeedTestModel()
     @StateObject private var certs = CertsModel()
     @StateObject private var monitor = MonitorModel()
     @StateObject private var dnsbl = DNSBLModel()
@@ -161,6 +164,7 @@ struct ContentView: View {
         case .ipcalc: IPCalcView(model: ipcalc)
         case .wol: WOLView(model: wol)
         case .converters: ConvertersView(model: converters)
+        case .speedtest: SpeedTestView(model: speedtest)
         case .certs: CertsView(model: certs)
         case .monitor: MonitorView(model: monitor)
         case .dnsbl: DNSBLView(model: dnsbl)

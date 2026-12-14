@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Block
@@ -66,6 +67,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
+import local.sysadmintool.tools.SpeedTestScreen
+import local.sysadmintool.tools.SpeedTestState
 import local.sysadmintool.tools.CertsScreen
 import local.sysadmintool.tools.CertsState
 import local.sysadmintool.tools.MonitorScreen
@@ -109,6 +112,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
     TRACE("Traceroute", "Маршрут до узла по хопам", Icons.Filled.Route, "Диагностика"),
     MTR("MTR", "Потери и задержка на каждом участке маршрута", Icons.Filled.Timeline, "Диагностика"),
+    SPEEDTEST("Тест скорости", "Скачивание, отдача и задержка через Cloudflare", Icons.Filled.Speed, "Диагностика"),
     MONITOR("Мониторинг", "Доступность узлов по расписанию с уведомлениями", Icons.Filled.NotificationsActive, "Диагностика"),
     PORTS("Сканер портов", "TCP connect-сканирование", Icons.Filled.SettingsEthernet, "Диагностика"),
     DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
@@ -138,6 +142,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val mail = MailState(app, viewModelScope)
     val ipcalc = IpCalcState()
     val wol = WolState(app)
+    val speedtest = SpeedTestState(viewModelScope)
     val certs = CertsState(app, viewModelScope)
     val monitor = MonitorState(app, viewModelScope)
     val dnsbl = DnsblState(app, viewModelScope)
@@ -213,6 +218,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 Tool.MAIL -> MailScreen(vm.mail)
                 Tool.IPCALC -> IpCalcScreen(vm.ipcalc)
                 Tool.WOL -> WolScreen(vm.wol)
+                Tool.SPEEDTEST -> SpeedTestScreen(vm.speedtest)
                 Tool.CERTS -> CertsScreen(vm.certs)
                 Tool.MONITOR -> MonitorScreen(vm.monitor)
                 Tool.DNSBL -> DnsblScreen(vm.dnsbl)
