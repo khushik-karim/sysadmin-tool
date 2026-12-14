@@ -51,6 +51,8 @@ if [ ! -f Resources/AppIcon.icns ]; then
     rm -rf "$TMP"
 fi
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+# База производителей по MAC (общая с Android, собирается scripts/make-oui.py)
+cp Resources/oui/oui.deflate "$APP/Contents/Resources/"
 
 echo "==> Подпись (ad-hoc)"
 # Требование по идентификатору (а не по хэшу) — чтобы разрешения macOS

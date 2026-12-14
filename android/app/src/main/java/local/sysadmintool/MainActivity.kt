@@ -24,6 +24,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MonitorHeart
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
 import local.sysadmintool.tools.DnsState
@@ -65,6 +68,10 @@ import local.sysadmintool.tools.IpCalcScreen
 import local.sysadmintool.tools.IpCalcState
 import local.sysadmintool.tools.LanScreen
 import local.sysadmintool.tools.LanState
+import local.sysadmintool.tools.MailScreen
+import local.sysadmintool.tools.MailState
+import local.sysadmintool.tools.MtrScreen
+import local.sysadmintool.tools.MtrState
 import local.sysadmintool.tools.OverviewScreen
 import local.sysadmintool.tools.OverviewState
 import local.sysadmintool.tools.PingScreen
@@ -86,10 +93,12 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
     TRACE("Traceroute", "Маршрут до узла по хопам", Icons.Filled.Route, "Диагностика"),
+    MTR("MTR", "Потери и задержка на каждом участке маршрута", Icons.Filled.Timeline, "Диагностика"),
     PORTS("Сканер портов", "TCP connect-сканирование", Icons.Filled.SettingsEthernet, "Диагностика"),
     DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
     WHOIS("Whois", "Данные о домене, IP или AS", Icons.Filled.Person, "DNS и веб"),
     HTTP("HTTP / SSL", "Ответ, заголовки, тайминги, сертификаты", Icons.Filled.Security, "DNS и веб"),
+    MAIL("Проверка почты", "MX, SPF, DKIM, DMARC домена", Icons.Filled.MarkEmailRead, "DNS и веб"),
     IPCALC("IP калькулятор", "Подсети IPv4 / IPv6", Icons.Filled.Calculate, "Утилиты"),
     WOL("Wake-on-LAN", "Включение компьютеров по сети", Icons.Filled.PowerSettingsNew, "Утилиты"),
 }
@@ -101,15 +110,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val lan = LanState(app, viewModelScope)
     val ping = PingState(viewModelScope)
     val trace = TraceState(viewModelScope)
+    val mtr = MtrState(viewModelScope)
     val ports = PortScanState(viewModelScope)
     val dns = DnsState(app, viewModelScope)
     val whois = WhoisState(viewModelScope)
     val http = HttpState(viewModelScope)
+    val mail = MailState(app, viewModelScope)
     val ipcalc = IpCalcState()
     val wol = WolState(app)
 
+    init {
+        // База производителей по MAC (~40 тыс. записей) загружается в фоне.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { local.sysadmintool.core.Oui.load(app) }
+    }
+
     override fun onCleared() {
         ping.stop()
+        mtr.stop()
         wifi.stopMonitoring()
     }
 }
@@ -162,10 +179,12 @@ fun App(vm: AppViewModel = viewModel()) {
                 Tool.LAN -> LanScreen(vm.lan)
                 Tool.PING -> PingScreen(vm.ping)
                 Tool.TRACE -> TraceScreen(vm.trace)
+                Tool.MTR -> MtrScreen(vm.mtr)
                 Tool.PORTS -> PortScanScreen(vm.ports)
                 Tool.DNS -> DnsScreen(vm.dns)
                 Tool.WHOIS -> WhoisScreen(vm.whois)
                 Tool.HTTP -> HttpScreen(vm.http)
+                Tool.MAIL -> MailScreen(vm.mail)
                 Tool.IPCALC -> IpCalcScreen(vm.ipcalc)
                 Tool.WOL -> WolScreen(vm.wol)
             }

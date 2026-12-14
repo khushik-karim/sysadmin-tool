@@ -206,7 +206,7 @@ fun LanScreen(s: LanState) {
                         }
                         val extra = listOfNotNull(
                             h.name,
-                            h.mac,
+                            h.mac?.let { m -> local.sysadmintool.core.Oui.describe(m).let { v -> if (v.isEmpty()) m else "$m ($v)" } },
                             h.openPorts.takeIf { it.isNotEmpty() }?.joinToString(prefix = "порты: ") { p -> "$p" + (Ports.common[p]?.let { " $it" } ?: "") },
                         )
                         if (extra.isNotEmpty()) Text(

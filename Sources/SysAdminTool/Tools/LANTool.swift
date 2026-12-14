@@ -10,6 +10,7 @@ struct LANHost: Identifiable, Hashable {
     var alive = false
 
     var sortKey: UInt32 { IPv4Calc.parse(ip) ?? 0 }
+    var vendor: String { OUI.describe(mac) }
 }
 
 @MainActor
@@ -240,6 +241,13 @@ struct LANView: View {
                     Text(h.mac).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 }
                 .width(min: 140, ideal: 160)
+                TableColumn("Производитель", value: \.vendor) { h in
+                    Text(h.vendor)
+                        .foregroundStyle(OUI.vendor(h.mac) == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                        .help(h.vendor)
+                }
+                .width(min: 120, ideal: 170)
                 TableColumn("Имя", value: \.hostname) { h in Text(h.hostname).textSelection(.enabled) }
                 TableColumn("Интерфейс", value: \.iface).width(80)
             }

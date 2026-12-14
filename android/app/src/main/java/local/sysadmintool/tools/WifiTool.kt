@@ -280,6 +280,7 @@ fun WifiScreen(s: WifiState) {
                 }
                 KV("SSID", s.ssid ?: if (granted) "—" else "скрыт (нет разрешения)")
                 KV("BSSID", s.bssid ?: "—")
+                local.sysadmintool.core.Oui.describe(s.bssid).takeIf { it.isNotEmpty() }?.let { KV("Производитель", it, mono = false) }
                 KV("Частота", if (s.freq > 0) "${s.freq} МГц · канал ${WifiUtil.channel(s.freq)}" else "—")
                 if (s.history.size > 1) RssiChart(s.history)
             }
@@ -315,7 +316,7 @@ fun WifiScreen(s: WifiState) {
                         Column(Modifier.weight(1f)) {
                             Text(n.ssid + if (n.bssid == s.bssid) "  ✓" else "", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "${n.bssid}  ·  к.${n.channel} (${n.band}, ${n.widthMhz} МГц)  ·  ${n.security}  ·  ${n.standard}",
+                                "${n.bssid}" + local.sysadmintool.core.Oui.describe(n.bssid).let { if (it.isEmpty()) "" else " ($it)" } + "  ·  к.${n.channel} (${n.band}, ${n.widthMhz} МГц)  ·  ${n.security}  ·  ${n.standard}",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

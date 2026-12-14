@@ -31,6 +31,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    // База производителей по MAC общая с macOS-версией (Resources/oui в корне репозитория).
+    sourceSets["main"].assets.srcDirs("../../Resources/oui")
 }
 
 dependencies {

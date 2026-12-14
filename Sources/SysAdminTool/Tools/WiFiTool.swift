@@ -397,6 +397,7 @@ struct WiFiView: View {
 
                 Card(title: "Детали") {
                     KVRow(key: "BSSID", value: c.bssid ?? "—")
+                    KVRow(key: "Производитель точки", value: c.bssid.map(OUI.describe) ?? "", mono: false)
                     KVRow(key: "Стандарт", value: c.phy)
                     KVRow(key: "Мощность передачи", value: "\(c.txPower) мВт")
                     KVRow(key: "Код страны", value: c.country)
@@ -425,7 +426,13 @@ struct WiFiView: View {
                 }
                 .width(min: 140, ideal: 200)
                 TableColumn("BSSID", value: \.bssid) { n in
-                    Text(n.bssid).font(.system(.body, design: .monospaced))
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(n.bssid).font(.system(.body, design: .monospaced))
+                        let vendor = OUI.describe(n.bssid)
+                        if !vendor.isEmpty {
+                            Text(vendor).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
                 }
                 .width(min: 120, ideal: 150)
                 TableColumn("Сигнал", value: \.rssi) { n in

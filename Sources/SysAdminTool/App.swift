@@ -30,8 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, lan
-    case ping, traceroute, portscan
-    case dns, whois, http
+    case ping, traceroute, mtr, portscan
+    case dns, whois, http, mail
     case ipcalc, wol
 
     var id: String { rawValue }
@@ -43,10 +43,12 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .lan: "Сканер LAN / ARP"
         case .ping: "Ping"
         case .traceroute: "Traceroute"
+        case .mtr: "MTR"
         case .portscan: "Сканер портов"
         case .dns: "DNS Lookup"
         case .whois: "Whois"
         case .http: "HTTP / SSL"
+        case .mail: "Проверка почты"
         case .ipcalc: "IP калькулятор"
         case .wol: "Wake-on-LAN"
         }
@@ -59,10 +61,12 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .lan: "desktopcomputer"
         case .ping: "waveform.path.ecg"
         case .traceroute: "point.topleft.down.to.point.bottomright.curvepath"
+        case .mtr: "chart.bar.xaxis"
         case .portscan: "door.left.hand.open"
         case .dns: "globe"
         case .whois: "person.text.rectangle"
         case .http: "lock.shield"
+        case .mail: "envelope.badge.shield.half.filled"
         case .ipcalc: "function"
         case .wol: "power"
         }
@@ -71,8 +75,8 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     var section: String {
         switch self {
         case .overview, .wifi, .lan: "Сеть"
-        case .ping, .traceroute, .portscan: "Диагностика"
-        case .dns, .whois, .http: "DNS и веб"
+        case .ping, .traceroute, .mtr, .portscan: "Диагностика"
+        case .dns, .whois, .http, .mail: "DNS и веб"
         case .ipcalc, .wol: "Утилиты"
         }
     }
@@ -91,10 +95,12 @@ struct ContentView: View {
     @StateObject private var lan = LANModel()
     @StateObject private var ping = PingModel()
     @StateObject private var trace = TracerouteModel()
+    @StateObject private var mtr = MTRModel()
     @StateObject private var ports = PortScanModel()
     @StateObject private var dns = DNSModel()
     @StateObject private var whois = WhoisModel()
     @StateObject private var http = HTTPModel()
+    @StateObject private var mail = MailModel()
     @StateObject private var ipcalc = IPCalcModel()
     @StateObject private var wol = WOLModel()
 
@@ -127,10 +133,12 @@ struct ContentView: View {
         case .lan: LANView(model: lan)
         case .ping: PingView(model: ping)
         case .traceroute: TracerouteView(model: trace)
+        case .mtr: MTRView(model: mtr)
         case .portscan: PortScanView(model: ports)
         case .dns: DNSView(model: dns)
         case .whois: WhoisView(model: whois)
         case .http: HTTPView(model: http)
+        case .mail: MailView(model: mail)
         case .ipcalc: IPCalcView(model: ipcalc)
         case .wol: WOLView(model: wol)
         }
