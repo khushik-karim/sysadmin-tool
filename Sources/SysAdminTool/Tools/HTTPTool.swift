@@ -155,7 +155,7 @@ final class HTTPModel: ObservableObject {
         return known[code] ?? HTTPURLResponse.localizedString(forStatusCode: code).capitalized
     }
 
-    static func certificates(_ trust: SecTrust) -> [CertInfo] {
+    nonisolated static func certificates(_ trust: SecTrust) -> [CertInfo] {
         guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else { return [] }
         return chain.map { cert in
             let subject = SecCertificateCopySubjectSummary(cert) as String? ?? "?"

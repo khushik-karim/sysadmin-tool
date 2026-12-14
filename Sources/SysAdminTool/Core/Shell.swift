@@ -8,7 +8,8 @@ enum Shell {
         let status: Int32
     }
 
-    static func run(_ path: String, _ args: [String]) async -> Result {
+    /// timeout — через сколько секунд принудительно завершить утилиту (nil — ждать сколько угодно).
+    static func run(_ path: String, _ args: [String], timeout: Double? = nil) async -> Result {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
@@ -23,6 +24,11 @@ enum Shell {
                 } catch {
                     cont.resume(returning: Result(output: "Ошибка запуска \(path): \(error.localizedDescription)", status: -1))
                     return
+                }
+                if let timeout {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                        if process.isRunning { process.terminate() }
+                    }
                 }
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()

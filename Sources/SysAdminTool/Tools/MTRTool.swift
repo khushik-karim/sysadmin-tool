@@ -495,7 +495,7 @@ private struct MTRMsCell: View {
 
 /// Мини-гистограмма последних ответов: высота — задержка, красный — потеря.
 /// Обычные фигуры вместо Canvas: Canvas внутри ячейки Table на macOS не рисуется.
-private struct MTRHistory: View {
+struct MTRHistory: View {
     let samples: [Double?]
 
     var body: some View {

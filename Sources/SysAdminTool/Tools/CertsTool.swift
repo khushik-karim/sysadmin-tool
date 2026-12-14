@@ -1,0 +1,299 @@
+import SwiftUI
+import Network
+import Security
+
+struct CertTarget: Codable, Hashable, Identifiable {
+    var host: String
+    var port: UInt16 = 443
+    var id: String { "\(host):\(port)" }
+    var label: String { port == 443 ? host : "\(host):\(port)" }
+}
+
+struct CertCheck {
+    var notAfter: Date?
+    var notBefore: Date?
+    var subject = ""
+    var issuer = ""
+    var tls = ""
+    var trusted = false
+    var trustError: String?
+    var error: String?
+    var checkedAt = Date()
+
+    var daysLeft: Int? {
+        notAfter.map { Int(floor($0.timeIntervalSinceNow / 86400)) }
+    }
+}
+
+enum CertFetcher {
+    private final class Box: @unchecked Sendable {
+        let lock = NSLock()
+        var trust: SecTrust?
+        var trusted = false
+        var trustError: String?
+        var tls = ""
+        var resumed = false
+        func once() -> Bool { lock.lock(); defer { lock.unlock() }; if resumed { return false }; resumed = true; return true }
+    }
+
+    /// TLS-рукопожатие с сервером: забираем цепочку даже у недействительного сертификата,
+    /// а проверку доверия (включая имя хоста) записываем отдельно.
+    static func fetch(_ t: CertTarget, timeout: Double = 8) async -> CertCheck {
+        let box = Box()
+        let tls = NWProtocolTLS.Options()
+        let sec = tls.securityProtocolOptions
+        sec_protocol_options_set_tls_server_name(sec, t.host)
+        sec_protocol_options_set_verify_block(sec, { meta, trust, complete in
+            let ref = sec_trust_copy_ref(trust).takeRetainedValue()
+            var err: CFError?
+            box.trusted = SecTrustEvaluateWithError(ref, &err)
+            box.trustError = err.map { CFErrorCopyDescription($0) as String }
+            box.trust = ref
+            switch sec_protocol_metadata_get_negotiated_tls_protocol_version(meta) {
+            case .TLSv13: box.tls = "TLS 1.3"
+            case .TLSv12: box.tls = "TLS 1.2"
+            case .TLSv11: box.tls = "TLS 1.1"
+            case .TLSv10: box.tls = "TLS 1.0"
+            default: box.tls = ""
+            }
+            complete(true)
+        }, DispatchQueue.global())
+        guard let port = NWEndpoint.Port(rawValue: t.port) else { return CertCheck(error: "Некорректный порт") }
+        let conn = NWConnection(host: NWEndpoint.Host(t.host), port: port, using: NWParameters(tls: tls))
+
+        let failure: String? = await withCheckedContinuation { cont in
+            conn.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if box.once() { cont.resume(returning: nil) }
+                case .failed(let e), .waiting(let e):
+                    if box.once() { cont.resume(returning: box.trust == nil ? e.localizedDescription : nil) }
+                default: break
+                }
+            }
+            conn.start(queue: .global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if box.once() { cont.resume(returning: box.trust == nil ? "Нет ответа за \(Int(timeout)) с" : nil) }
+            }
+        }
+        conn.cancel()
+
+        guard let trust = box.trust, let leaf = HTTPModel.certificates(trust).first else {
+            return CertCheck(error: translate(failure ?? "Сервер не прислал сертификат"))
+        }
+        return CertCheck(notAfter: leaf.notAfter, notBefore: leaf.notBefore, subject: leaf.subject, issuer: leaf.issuer,
+                         tls: box.tls, trusted: box.trusted, trustError: box.trustError.map(translate))
+    }
+
+    /// Частые ошибки системы — по-русски, остальные как есть.
+    static func translate(_ e: String) -> String {
+        let l = e.lowercased()
+        if l.contains("expired") || l.contains("истек") { return "срок действия истёк" }
+        if l.contains("does not match") || l.contains("не соответствует") { return "имя сервера не совпадает с сертификатом" }
+        if l.contains("not trusted") || l.contains("не является надежным") { return "не доверенный: самоподписанный или неизвестный издатель" }
+        if l.contains("revoked") || l.contains("отозван") { return "сертификат отозван" }
+        if l.contains("nosuchrecord") || l.contains("-65554") { return "имя не найдено в DNS" }
+        if l.contains("refused") || l.contains("posix error 61") { return "соединение отклонено: порт закрыт" }
+        return e
+    }
+}
+
+@MainActor
+final class CertsModel: ObservableObject {
+    @Published var targets: [CertTarget] = Store.load("certs.targets", as: [CertTarget].self)
+        ?? [CertTarget(host: "github.com"), CertTarget(host: "wikipedia.org"), CertTarget(host: "expired.badssl.com")]
+    @Published var results: [String: CertCheck] = [:]
+    @Published var newHost = ""
+    @Published var running = false
+    @Published var error: String?
+    @Published var notify = UserDefaults.standard.bool(forKey: "certs.notify") {
+        didSet {
+            UserDefaults.standard.set(notify, forKey: "certs.notify")
+            if notify { Task { _ = await Notifier.requestPermission() } }
+        }
+    }
+
+    /// Порог, о котором уже предупредили, для каждого сертификата: повторно не напоминаем.
+    private var notified: [String: Int] = Store.load("certs.notified", as: [String: Int].self) ?? [:]
+    private var lastAuto = Date.distantPast
+    static let thresholds = [30, 14, 7, 1, 0]
+
+    var sorted: [CertTarget] {
+        targets.sorted { a, b in
+            let da = results[a.id]?.daysLeft ?? Int.max, db = results[b.id]?.daysLeft ?? Int.max
+            return da != db ? da < db : a.label < b.label
+        }
+    }
+
+    var expiringSoon: Int { results.values.filter { ($0.daysLeft ?? 999) <= 30 }.count }
+    var problems: Int { results.values.filter { $0.error != nil || !$0.trusted }.count }
+
+    func add() {
+        var raw = newHost.trimmingCharacters(in: .whitespaces).lowercased()
+        if let u = URL(string: raw), raw.contains("://"), let h = u.host { raw = h + (u.port.map { ":\($0)" } ?? "") }
+        var t = CertTarget(host: raw)
+        if let c = raw.lastIndex(of: ":"), !raw.contains("::"), let p = UInt16(raw[raw.index(after: c)...]) {
+            t = CertTarget(host: String(raw[..<c]), port: p)
+        }
+        guard let h = Validator.host(t.host), !h.isEmpty else { error = "Некорректное имя: \(newHost)"; return }
+        t.host = h
+        error = nil
+        guard !targets.contains(t) else { newHost = ""; return }
+        targets.append(t)
+        Store.save("certs.targets", targets)
+        newHost = ""
+        Task { await check([t]) }
+    }
+
+    func remove(_ t: CertTarget) {
+        targets.removeAll { $0 == t }
+        results[t.id] = nil
+        Store.save("certs.targets", targets)
+    }
+
+    func checkAll() async { await check(targets) }
+
+    /// При запуске приложения и затем раз в 12 часов, пока оно открыто.
+    func autoCheckLoop() async {
+        while !Task.isCancelled {
+            if Date().timeIntervalSince(lastAuto) > 12 * 3600, !targets.isEmpty {
+                lastAuto = Date()
+                await checkAll()
+            }
+            try? await Task.sleep(for: .seconds(600))
+        }
+    }
+
+    private func check(_ list: [CertTarget]) async {
+        running = true
+        await withTaskGroup(of: (CertTarget, CertCheck).self) { group in
+            for t in list { group.addTask { (t, await CertFetcher.fetch(t)) } }
+            for await (t, r) in group { results[t.id] = r }
+        }
+        running = false
+        if notify { notifyIfNeeded() }
+    }
+
+    private func notifyIfNeeded() {
+        for t in targets {
+            guard let days = results[t.id]?.daysLeft else { continue }
+            guard let threshold = Self.thresholds.last(where: { days <= $0 }) else { notified[t.id] = nil; continue }
+            if let prev = notified[t.id], prev <= threshold { continue }
+            notified[t.id] = threshold
+            let body = days < 0 ? "Сертификат истёк \(-days) дн. назад" : days == 0 ? "Сертификат истекает сегодня" : "Сертификат истекает через \(days) дн."
+            Notifier.send("SSL: \(t.label)", body, id: "cert-\(t.id)")
+        }
+        Store.save("certs.notified", notified)
+    }
+
+    static func daysText(_ d: Int) -> String {
+        d < 0 ? "истёк \(-d) дн. назад" : d == 0 ? "сегодня" : "\(d) дн."
+    }
+
+    static func color(_ c: CertCheck?) -> Color {
+        guard let c, c.error == nil, let d = c.daysLeft else { return .secondary }
+        switch d {
+        case ..<8: return .red
+        case ..<15: return .orange
+        case ..<31: return .yellow
+        default: return .green
+        }
+    }
+
+    var report: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "d MMM yyyy"
+        var out = "Сроки SSL-сертификатов\n\n"
+        for t in sorted {
+            guard let r = results[t.id] else { out += "\(t.label): не проверен\n"; continue }
+            if let e = r.error { out += "\(t.label): ошибка — \(e)\n"; continue }
+            out += "\(t.label): \(r.daysLeft.map(Self.daysText) ?? "?"), до \(r.notAfter.map(f.string) ?? "?"), \(r.issuer)"
+                + (r.trusted ? "" : " — НЕ ДОВЕРЕН: \(r.trustError ?? "")") + (r.tls.isEmpty ? "" : ", \(r.tls)") + "\n"
+        }
+        return out
+    }
+}
+
+struct CertsView: View {
+    @ObservedObject var model: CertsModel
+
+    private static let df: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "d MMM yyyy"
+        return f
+    }()
+
+    var body: some View {
+        ToolPage(tool: .certs, subtitle: "Список сайтов и серверов с датой окончания SSL-сертификатов и предупреждениями за 30, 14 и 7 дней",
+                 report: { model.report }) {
+            HStack {
+                TextField("домен или домен:порт (например mail.example.com:993)", text: $model.newHost)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .onSubmit { model.add() }
+                Button { model.add() } label: { Label("Добавить", systemImage: "plus") }
+                    .disabled(model.newHost.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button { Task { await model.checkAll() } } label: { Label("Проверить все", systemImage: "arrow.clockwise") }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.running || model.targets.isEmpty)
+            }
+            HStack {
+                Toggle("Уведомлять за 30, 14, 7 и 1 день", isOn: $model.notify).toggleStyle(.checkbox)
+                Spacer()
+                if model.running { ProgressView().controlSize(.small) }
+            }
+            if let e = model.error { Text(e).foregroundStyle(.red) }
+            HStack(spacing: 10) {
+                StatCard(title: "В списке", value: "\(model.targets.count)")
+                StatCard(title: "Истекают за 30 дней", value: "\(model.expiringSoon)", color: model.expiringSoon > 0 ? .orange : .green)
+                StatCard(title: "Ошибки и недоверенные", value: "\(model.problems)", color: model.problems > 0 ? .red : .green)
+            }
+            Table(model.sorted) {
+                TableColumn("Сервер") { t in
+                    Text(t.label).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                }
+                .width(min: 160, ideal: 220)
+                TableColumn("Осталось") { t in
+                    let r = model.results[t.id]
+                    Text(r?.error != nil ? "ошибка" : r?.daysLeft.map(CertsModel.daysText) ?? "—")
+                        .foregroundStyle(CertsModel.color(r))
+                        .bold()
+                }
+                .width(min: 90, ideal: 120)
+                TableColumn("Действует до") { t in
+                    Text(model.results[t.id]?.notAfter.map { Self.df.string(from: $0) } ?? "—")
+                }
+                .width(min: 90, ideal: 110)
+                TableColumn("Издатель") { t in
+                    Text(model.results[t.id]?.issuer ?? "").lineLimit(1)
+                }
+                .width(min: 100, ideal: 160)
+                TableColumn("Состояние") { t in
+                    if let r = model.results[t.id] {
+                        if let e = r.error {
+                            Label(e, systemImage: "xmark.octagon.fill").foregroundStyle(.red).lineLimit(2)
+                        } else if r.trusted {
+                            Label("доверенный" + (r.tls.isEmpty ? "" : ", \(r.tls)"), systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                        } else {
+                            Label(r.trustError ?? "не доверенный", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange).lineLimit(2).help(r.trustError ?? "")
+                        }
+                    } else {
+                        Text("не проверен").foregroundStyle(.secondary)
+                    }
+                }
+                TableColumn("") { t in
+                    Button { model.remove(t) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .help("Убрать из списка")
+                }
+                .width(28)
+            }
+            Text("Список проверяется при запуске приложения и затем раз в 12 часов, пока оно открыто. Порт можно указать для любых TLS-сервисов (IMAPS 993, SMTPS 465 и т.п.); STARTTLS не поддерживается.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .task { if model.results.isEmpty, !model.targets.isEmpty { await model.checkAll() } }
+    }
+}

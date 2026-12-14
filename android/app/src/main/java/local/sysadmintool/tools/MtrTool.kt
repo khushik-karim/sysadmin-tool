@@ -243,7 +243,7 @@ fun MtrScreen(s: MtrState) {
 
 /** Последние ответы: высота — задержка, красный — потеря. */
 @Composable
-private fun HistoryBars(samples: List<Double?>, modifier: Modifier) {
+internal fun HistoryBars(samples: List<Double?>, modifier: Modifier) {
     Canvas(modifier) {
         if (samples.isEmpty()) return@Canvas
         val peak = maxOf(10.0, samples.filterNotNull().maxOrNull() ?: 10.0)

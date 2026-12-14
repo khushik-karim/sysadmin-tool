@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -64,6 +66,10 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
+import local.sysadmintool.tools.CertsScreen
+import local.sysadmintool.tools.CertsState
+import local.sysadmintool.tools.MonitorScreen
+import local.sysadmintool.tools.MonitorState
 import local.sysadmintool.tools.DnsblScreen
 import local.sysadmintool.tools.DnsblState
 import local.sysadmintool.tools.PropagationScreen
@@ -103,11 +109,13 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
     TRACE("Traceroute", "Маршрут до узла по хопам", Icons.Filled.Route, "Диагностика"),
     MTR("MTR", "Потери и задержка на каждом участке маршрута", Icons.Filled.Timeline, "Диагностика"),
+    MONITOR("Мониторинг", "Доступность узлов по расписанию с уведомлениями", Icons.Filled.NotificationsActive, "Диагностика"),
     PORTS("Сканер портов", "TCP connect-сканирование", Icons.Filled.SettingsEthernet, "Диагностика"),
     DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
     WHOIS("Whois", "Данные о домене, IP или AS", Icons.Filled.Person, "DNS и веб"),
     PROPAGATION("Распространение DNS", "Запись у 21 DNS-сервера в разных странах", Icons.Filled.Public, "DNS и веб"),
     HTTP("HTTP / SSL", "Ответ, заголовки, тайминги, сертификаты", Icons.Filled.Security, "DNS и веб"),
+    CERTS("Сроки сертификатов", "Окончание SSL-сертификатов, предупреждения", Icons.Filled.EventAvailable, "DNS и веб"),
     MAIL("Проверка почты", "MX, SPF, DKIM, DMARC домена", Icons.Filled.MarkEmailRead, "DNS и веб"),
     DNSBL("Спам-списки", "Почтовый сервер или домен в чёрных списках", Icons.Filled.Block, "DNS и веб"),
     IPCALC("IP калькулятор", "Подсети IPv4 / IPv6", Icons.Filled.Calculate, "Утилиты"),
@@ -130,6 +138,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val mail = MailState(app, viewModelScope)
     val ipcalc = IpCalcState()
     val wol = WolState(app)
+    val certs = CertsState(app, viewModelScope)
+    val monitor = MonitorState(app, viewModelScope)
     val dnsbl = DnsblState(app, viewModelScope)
     val propagation = PropagationState(viewModelScope)
     val converters = ConvertersState(app, viewModelScope)
@@ -142,6 +152,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         ping.stop()
         mtr.stop()
+        // мониторинг остановится вместе с viewModelScope; флаг «включён» сохраняется для следующего запуска
         wifi.stopMonitoring()
     }
 }
@@ -202,6 +213,8 @@ fun App(vm: AppViewModel = viewModel()) {
                 Tool.MAIL -> MailScreen(vm.mail)
                 Tool.IPCALC -> IpCalcScreen(vm.ipcalc)
                 Tool.WOL -> WolScreen(vm.wol)
+                Tool.CERTS -> CertsScreen(vm.certs)
+                Tool.MONITOR -> MonitorScreen(vm.monitor)
                 Tool.DNSBL -> DnsblScreen(vm.dnsbl)
                 Tool.PROPAGATION -> PropagationScreen(vm.propagation)
                 Tool.CONVERTERS -> ConvertersScreen(vm.converters)

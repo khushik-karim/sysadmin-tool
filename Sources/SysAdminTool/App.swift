@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        Notifier.setUp()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -30,8 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, lan
-    case ping, traceroute, mtr, portscan
-    case dns, whois, propagation, http, mail, dnsbl
+    case ping, traceroute, mtr, monitor, portscan
+    case dns, whois, propagation, http, certs, mail, dnsbl
     case ipcalc, wol, converters
 
     var id: String { rawValue }
@@ -44,11 +45,13 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .ping: "Ping"
         case .traceroute: "Traceroute"
         case .mtr: "MTR"
+        case .monitor: "Мониторинг"
         case .portscan: "Сканер портов"
         case .dns: "DNS Lookup"
         case .whois: "Whois"
         case .propagation: "Распространение DNS"
         case .http: "HTTP / SSL"
+        case .certs: "Сроки сертификатов"
         case .mail: "Проверка почты"
         case .dnsbl: "Спам-списки"
         case .ipcalc: "IP калькулятор"
@@ -65,11 +68,13 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .ping: "waveform.path.ecg"
         case .traceroute: "point.topleft.down.to.point.bottomright.curvepath"
         case .mtr: "chart.bar.xaxis"
+        case .monitor: "heart.text.square"
         case .portscan: "door.left.hand.open"
         case .dns: "globe"
         case .whois: "person.text.rectangle"
         case .propagation: "globe.europe.africa"
         case .http: "lock.shield"
+        case .certs: "calendar.badge.clock"
         case .mail: "envelope.badge.shield.half.filled"
         case .dnsbl: "hand.raised.slash"
         case .ipcalc: "function"
@@ -81,8 +86,8 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     var section: String {
         switch self {
         case .overview, .wifi, .lan: "Сеть"
-        case .ping, .traceroute, .mtr, .portscan: "Диагностика"
-        case .dns, .whois, .http, .mail, .propagation, .dnsbl: "DNS и веб"
+        case .ping, .traceroute, .mtr, .portscan, .monitor: "Диагностика"
+        case .dns, .whois, .http, .mail, .propagation, .dnsbl, .certs: "DNS и веб"
         case .ipcalc, .wol, .converters: "Утилиты"
         }
     }
@@ -110,6 +115,8 @@ struct ContentView: View {
     @StateObject private var ipcalc = IPCalcModel()
     @StateObject private var wol = WOLModel()
     @StateObject private var converters = ConvertersModel()
+    @StateObject private var certs = CertsModel()
+    @StateObject private var monitor = MonitorModel()
     @StateObject private var dnsbl = DNSBLModel()
     @StateObject private var propagation = PropagationModel()
 
@@ -131,6 +138,9 @@ struct ContentView: View {
                 .navigationTitle((selection ?? .overview).title)
         }
         .onAppear { selection = Tool(rawValue: lastTool) ?? .overview }
+        // Фоновые задачи, которые идут, пока открыто приложение.
+        .task { monitor.resumeIfNeeded() }
+        .task { await certs.autoCheckLoop() }
         .onChange(of: selection) { if let s = selection { lastTool = s.rawValue } }
     }
 
@@ -151,6 +161,8 @@ struct ContentView: View {
         case .ipcalc: IPCalcView(model: ipcalc)
         case .wol: WOLView(model: wol)
         case .converters: ConvertersView(model: converters)
+        case .certs: CertsView(model: certs)
+        case .monitor: MonitorView(model: monitor)
         case .dnsbl: DNSBLView(model: dnsbl)
         case .propagation: PropagationView(model: propagation)
         }
