@@ -6,7 +6,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.PermanentDrawerSheet
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +37,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Speed
@@ -42,8 +57,6 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -203,9 +216,13 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(vm: AppViewModel = viewModel()) {
-    var current by rememberSaveable { mutableStateOf<String?>(null) }
-    val tool = current?.let { Tool.valueOf(it) }
-    BackHandler(enabled = tool != null) { current = null }
+    val ctx = LocalContext.current
+    val prefs = remember { local.sysadmintool.core.Prefs(ctx) }
+    // Как на macOS: открывается последний инструмент, список инструментов — в боковой панели.
+    val saved = remember { prefs.string("lastTool")?.takeIf { n -> Tool.entries.any { it.name == n } } }
+    var current by rememberSaveable { mutableStateOf(saved ?: Tool.OVERVIEW.name) }
+    val tool = Tool.valueOf(current)
+    LaunchedEffect(current) { prefs.setString("lastTool", current) }
 
     // Действия из меню устройства: подставить адрес в инструмент и открыть его.
     val req = local.sysadmintool.core.ToolRouter.request
@@ -239,22 +256,86 @@ fun App(vm: AppViewModel = viewModel()) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(tool?.title ?: "SysAdmin Tool", fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    if (tool != null) IconButton(onClick = { current = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = maxWidth
+        if (width >= 600.dp) {
+            // Планшет или телефон в альбомной ориентации: боковая панель всегда видна.
+            Row(Modifier.fillMaxSize()) {
+                PermanentDrawerSheet(
+                    Modifier.width(if (width >= 840.dp) 280.dp else 240.dp),
+                    drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Sidebar(tool) { current = it.name }
+                }
+                ToolPane(
+                    vm, tool, wide = true,
+                    insets = WindowInsets.systemBars.only(WindowInsetsSides.End + WindowInsetsSides.Vertical),
+                    navIcon = null,
+                )
+            }
+        } else {
+            // Телефон: та же панель выезжает слева по кнопке ☰.
+            val drawer = rememberDrawerState(if (saved == null) DrawerValue.Open else DrawerValue.Closed)
+            val scope = rememberCoroutineScope()
+            BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+            ModalNavigationDrawer(
+                drawerState = drawer,
+                // жест только закрывает панель: свайпы внутри инструментов (графики, ряды кнопок) не открывают её случайно
+                gesturesEnabled = drawer.isOpen,
+                drawerContent = {
+                    ModalDrawerSheet(
+                        Modifier.width(300.dp),
+                        drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Sidebar(tool) { current = it.name; scope.launch { drawer.close() } }
                     }
                 },
-                actions = { tool?.let { t -> reportFor(vm, t)?.let { ExportAction(t.title, it) } } },
+            ) {
+                ToolPane(
+                    vm, tool, wide = false,
+                    insets = WindowInsets.systemBars,
+                    navIcon = {
+                        IconButton(onClick = { scope.launch { drawer.open() } }) {
+                            Icon(Icons.Filled.Menu, "Инструменты")
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolPane(
+    vm: AppViewModel,
+    tool: Tool,
+    wide: Boolean,
+    insets: WindowInsets,
+    navIcon: (@Composable () -> Unit)?,
+) {
+    Scaffold(
+        contentWindowInsets = insets,
+        topBar = {
+            TopAppBar(
+                windowInsets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+                title = {
+                    Column {
+                        Text(tool.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (wide) Text(
+                            tool.subtitle, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                navigationIcon = { navIcon?.invoke() },
+                actions = { reportFor(vm, tool)?.let { ExportAction(tool.title, it) } },
             )
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tool) {
-                null -> Home { current = it.name }
                 Tool.OVERVIEW -> OverviewScreen(vm.overview)
                 Tool.WIFI -> WifiScreen(vm.wifi)
                 Tool.LAN -> LanScreen(vm.lan)
@@ -280,50 +361,54 @@ fun App(vm: AppViewModel = viewModel()) {
     }
 }
 
+/** Боковая панель, как в macOS: инструменты по разделам, выбранный подсвечен. */
 @Composable
-private fun Home(open: (Tool) -> Unit) {
+private fun Sidebar(selected: Tool, open: (Tool) -> Unit) {
     val sections = Tool.entries.groupBy { it.section }
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(Unit) {
+        // выбранный инструмент сразу виден, даже если он внизу списка
+        var idx = 1 // после заголовка
+        for ((_, tools) in sections) {
+            idx++ // заголовок раздела
+            val i = tools.indexOf(selected)
+            if (i >= 0) { idx += i; break }
+            idx += tools.size
+        }
+        if (idx > 8) listState.scrollToItem(idx - 4)
+    }
+    LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        item {
+            Text(
+                "SysAdmin Tool", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+            )
+        }
         sections.forEach { (section, tools) ->
             item {
                 Text(
                     section, style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp),
                 )
             }
-            items(tools) { t -> ToolRow(t) { open(t) } }
-        }
-    }
-}
-
-@Composable
-private fun ToolRow(t: Tool, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = RoundedCornerShape(14.dp),
-    ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(40.dp).padding(0.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            items(tools, key = { it.name }) { t ->
+                NavigationDrawerItem(
+                    label = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    icon = { Icon(t.icon, null, Modifier.size(22.dp)) },
+                    selected = t == selected,
+                    onClick = { open(t) },
+                    modifier = Modifier.height(46.dp),
                     shape = RoundedCornerShape(10.dp),
-                ) {
-                    Icon(t.icon, null, tint = Color.White, modifier = Modifier.padding(8.dp).size(24.dp))
-                }
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = Color.White,
+                        selectedTextColor = Color.White,
+                        unselectedIconColor = MaterialTheme.colorScheme.primary,
+                        unselectedContainerColor = Color.Transparent,
+                    ),
+                )
             }
-            Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text(t.title, style = MaterialTheme.typography.titleMedium)
-                Text(t.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

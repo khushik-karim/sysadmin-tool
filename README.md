@@ -71,12 +71,12 @@
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/android-home.png" width="260" alt="Главный экран со списком инструментов"></td>
+    <td><img src="docs/screenshots/android-home.png" width="260" alt="Боковое меню со списком инструментов"></td>
     <td><img src="docs/screenshots/android-ping.png" width="260" alt="Ping с графиком задержки"></td>
     <td><img src="docs/screenshots/android-wifi.png" width="260" alt="Wi-Fi анализатор с графиком каналов"></td>
   </tr>
   <tr>
-    <td align="center">Главный экран</td>
+    <td align="center">Боковое меню</td>
     <td align="center">Ping</td>
     <td align="center">Wi-Fi анализатор</td>
   </tr>
