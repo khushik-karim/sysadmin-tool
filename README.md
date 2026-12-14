@@ -40,11 +40,20 @@ ARCHS=arm64 ./build.sh
 
 ## Android
 
-Те же 11 инструментов, Android 8.0+ (API 26). Нужны JDK 17, Android SDK (platform 35, build-tools 35) и Gradle 8.11+.
+Те же 11 инструментов, Android 8.0+ (API 26). Нужны JDK 17+ и Android SDK (platform 35, build-tools 35); Gradle скачивается сам через wrapper.
 
 ```bash
-android/build.sh
-adb install -r build/SysAdminTool.apk
+android/build.sh            # release-APK → build/SysAdminTool.apk
+android/build.sh debug      # debug-APK → build/SysAdminTool-debug.apk
+android/build.sh install    # собрать и установить на подключённый телефон или эмулятор
+```
+
+Скрипт сам находит JDK (Homebrew, Android Studio) и SDK (`~/Library/Android/sdk`), либо берёт `JAVA_HOME` и `ANDROID_HOME`. Если чего-то не хватает, он подскажет команду для установки:
+
+```bash
+brew install openjdk@17
+brew install --cask android-commandlinetools
+sdkmanager --sdk_root=$HOME/Library/Android/sdk "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 ```
 
 Особенности Android-версии:
