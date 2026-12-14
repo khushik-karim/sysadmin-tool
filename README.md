@@ -1,6 +1,8 @@
 # SysAdmin Tool
 
 [![Последний релиз](https://img.shields.io/github/v/release/khushik-karim/sysadmin-tool?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/khushik-karim/sysadmin-tool/releases/latest)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#скачать)
+[![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#скачать)
 
 Нативные приложения с набором инструментов системного администратора:
 
