@@ -254,22 +254,22 @@ struct CertsView: View {
                 TableColumn("Сервер") { t in
                     Text(t.label).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 }
-                .width(min: 160, ideal: 220)
+                .width(min: 120, ideal: 150)
                 TableColumn("Осталось") { t in
                     let r = model.results[t.id]
                     Text(r?.error != nil ? "ошибка" : r?.daysLeft.map(CertsModel.daysText) ?? "—")
                         .foregroundStyle(CertsModel.color(r))
                         .bold()
                 }
-                .width(min: 90, ideal: 120)
+                .width(min: 120, ideal: 145)
                 TableColumn("Действует до") { t in
                     Text(model.results[t.id]?.notAfter.map { Self.df.string(from: $0) } ?? "—")
                 }
-                .width(min: 90, ideal: 110)
+                .width(min: 90, ideal: 100)
                 TableColumn("Издатель") { t in
-                    Text(model.results[t.id]?.issuer ?? "").lineLimit(1)
+                    Text(model.results[t.id]?.issuer ?? "").lineLimit(1).help(model.results[t.id]?.issuer ?? "")
                 }
-                .width(min: 100, ideal: 160)
+                .width(min: 80, ideal: 120)
                 TableColumn("Состояние") { t in
                     if let r = model.results[t.id] {
                         if let e = r.error {
@@ -284,6 +284,7 @@ struct CertsView: View {
                         Text("не проверен").foregroundStyle(.secondary)
                     }
                 }
+                .width(min: 150, ideal: 195)
                 TableColumn("") { t in
                     Button { model.remove(t) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)
