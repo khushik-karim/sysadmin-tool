@@ -16,6 +16,38 @@
 
 Приложение для macOS не нотаризовано Apple, поэтому при первом запуске его нужно разрешить: «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». APK подписан отладочным ключом, поэтому Android может показать предупреждение при установке.
 
+## Скриншоты
+
+### macOS
+
+![Ping: задержка, потери и джиттер с графиком](docs/screenshots/mac-ping.png)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/mac-http.png" alt="HTTP / SSL: статус, тайминги и цепочка сертификатов"></td>
+    <td><img src="docs/screenshots/mac-ipcalc.png" alt="IP калькулятор: подсеть, двоичное представление и разбиение"></td>
+  </tr>
+  <tr>
+    <td align="center">HTTP / SSL</td>
+    <td align="center">IP калькулятор</td>
+  </tr>
+</table>
+
+### Android
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/android-home.png" width="260" alt="Главный экран со списком инструментов"></td>
+    <td><img src="docs/screenshots/android-ping.png" width="260" alt="Ping с графиком задержки"></td>
+    <td><img src="docs/screenshots/android-wifi.png" width="260" alt="Wi-Fi анализатор с графиком каналов"></td>
+  </tr>
+  <tr>
+    <td align="center">Главный экран</td>
+    <td align="center">Ping</td>
+    <td align="center">Wi-Fi анализатор</td>
+  </tr>
+</table>
+
 ## Инструменты
 
 | Раздел | Инструмент | Что умеет |
