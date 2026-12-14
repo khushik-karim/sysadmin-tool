@@ -58,6 +58,12 @@
     <td align="center">Ping</td>
     <td align="center">Wi-Fi анализатор</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/android-mail.png" width="260" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
+  </tr>
+  <tr>
+    <td align="center">Проверка почты</td>
+  </tr>
 </table>
 
 ## Инструменты
