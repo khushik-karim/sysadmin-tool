@@ -188,6 +188,9 @@ struct ExportMenu: View {
 
     var body: some View {
         Menu {
+            if text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Отчёт появится после запуска проверки")
+            }
             Button { Clipboard.copy(ReportExporter.document(title: title, body: text())) } label: {
                 Label("Скопировать отчёт", systemImage: "doc.on.doc")
             }

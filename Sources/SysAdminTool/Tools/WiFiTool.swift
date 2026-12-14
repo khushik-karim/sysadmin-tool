@@ -315,7 +315,7 @@ struct WiFiView: View {
     }
 
     var body: some View {
-        ToolPage(tool: .wifi, subtitle: "Текущее подключение, окружающие сети и загрузка каналов") {
+        ToolPage(tool: .wifi, subtitle: "Текущее подключение, окружающие сети и загрузка каналов", report: { model.report }) {
             if !location.authorized {
                 HStack {
                     Image(systemName: "location.slash").foregroundStyle(.orange)

@@ -176,7 +176,7 @@ struct PortScanView: View {
     @ObservedObject var model: PortScanModel
 
     var body: some View {
-        ToolPage(tool: .portscan, subtitle: "TCP connect-сканирование. Сканируйте только свои узлы или с разрешения владельца.") {
+        ToolPage(tool: .portscan, subtitle: "TCP connect-сканирование. Сканируйте только свои узлы или с разрешения владельца.", report: { model.report }) {
             HStack(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)

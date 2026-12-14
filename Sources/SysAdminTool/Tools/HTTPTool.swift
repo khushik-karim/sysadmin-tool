@@ -187,7 +187,7 @@ struct HTTPView: View {
     @ObservedObject var model: HTTPModel
 
     var body: some View {
-        ToolPage(tool: .http, subtitle: "Код ответа, заголовки, тайминги запроса и цепочка SSL-сертификатов") {
+        ToolPage(tool: .http, subtitle: "Код ответа, заголовки, тайминги запроса и цепочка SSL-сертификатов", report: { model.report }) {
             HStack(spacing: 10) {
                 Picker("", selection: $model.method) {
                     Text("GET").tag("GET"); Text("HEAD").tag("HEAD")

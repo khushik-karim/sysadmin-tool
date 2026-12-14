@@ -54,7 +54,7 @@ struct OverviewView: View {
     @ObservedObject var model: OverviewModel
 
     var body: some View {
-        ToolPage(tool: .overview, subtitle: "Интерфейсы, маршрут по умолчанию, DNS и внешний IP") {
+        ToolPage(tool: .overview, subtitle: "Интерфейсы, маршрут по умолчанию, DNS и внешний IP", report: { model.report }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {

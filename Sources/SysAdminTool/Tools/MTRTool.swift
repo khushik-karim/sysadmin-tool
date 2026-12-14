@@ -379,7 +379,7 @@ struct MTRView: View {
     @ObservedObject var model: MTRModel
 
     var body: some View {
-        ToolPage(tool: .mtr, subtitle: "Traceroute и ping вместе: потери и задержка на каждом участке маршрута") {
+        ToolPage(tool: .mtr, subtitle: "Traceroute и ping вместе: потери и задержка на каждом участке маршрута", report: { model.report }) {
             HStack(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)

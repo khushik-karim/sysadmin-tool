@@ -106,7 +106,7 @@ struct WOLView: View {
     @ObservedObject var model: WOLModel
 
     var body: some View {
-        ToolPage(tool: .wol, subtitle: "Удалённое включение компьютеров magic-пакетом") {
+        ToolPage(tool: .wol, subtitle: "Удалённое включение компьютеров magic-пакетом", report: { model.report }) {
             Card(title: "Устройство") {
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                     GridRow {

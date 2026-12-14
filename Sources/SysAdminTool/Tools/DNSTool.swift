@@ -140,7 +140,7 @@ struct DNSView: View {
     @State private var tab = 0
 
     var body: some View {
-        ToolPage(tool: .dns, subtitle: "Запросы DNS-записей через dig и сравнение публичных резолверов") {
+        ToolPage(tool: .dns, subtitle: "Запросы DNS-записей через dig и сравнение публичных резолверов", report: { model.report }) {
             HStack(spacing: 10) {
                 TextField("Домен или IP (для PTR)", text: $model.name)
                     .textFieldStyle(.roundedBorder)

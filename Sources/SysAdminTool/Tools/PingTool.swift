@@ -60,7 +60,7 @@ struct PingView: View {
     @ObservedObject var model: PingModel
 
     var body: some View {
-        ToolPage(tool: .ping, subtitle: "Проверка доступности узла, задержки, потерь и джиттера") {
+        ToolPage(tool: .ping, subtitle: "Проверка доступности узла, задержки, потерь и джиттера", report: { model.report }) {
             HStack(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)
@@ -157,7 +157,7 @@ struct TracerouteView: View {
     @ObservedObject var model: TracerouteModel
 
     var body: some View {
-        ToolPage(tool: .traceroute, subtitle: "Маршрут пакетов до узла по хопам") {
+        ToolPage(tool: .traceroute, subtitle: "Маршрут пакетов до узла по хопам", report: { model.report }) {
             HStack(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)
@@ -196,7 +196,7 @@ struct WhoisView: View {
     @ObservedObject var model: WhoisModel
 
     var body: some View {
-        ToolPage(tool: .whois, subtitle: "Регистрационные данные домена, IP-адреса или AS") {
+        ToolPage(tool: .whois, subtitle: "Регистрационные данные домена, IP-адреса или AS", report: { model.report }) {
             HStack(spacing: 10) {
                 TextField("Домен, IP или ASxxxx", text: $model.query)
                     .textFieldStyle(.roundedBorder)

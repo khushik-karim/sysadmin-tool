@@ -53,6 +53,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import local.sysadmintool.core.ReportExport
+import local.sysadmintool.core.report
+import local.sysadmintool.tools.report
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -237,6 +248,7 @@ fun App(vm: AppViewModel = viewModel()) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
                     }
                 },
+                actions = { tool?.let { t -> reportFor(vm, t)?.let { ExportAction(t.title, it) } } },
             )
         },
     ) { padding ->
@@ -312,6 +324,66 @@ private fun ToolRow(t: Tool, onClick: () -> Unit) {
                 Text(t.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Текстовый отчёт инструмента для экспорта; null — у инструмента нет отчёта. */
+private fun reportFor(vm: AppViewModel, t: Tool): (() -> String)? = when (t) {
+    Tool.OVERVIEW -> { { vm.overview.report() } }
+    Tool.WIFI -> { { vm.wifi.report() } }
+    Tool.LAN -> { { vm.lan.report() } }
+    Tool.DISCOVERY -> { { vm.discovery.report() } }
+    Tool.PING -> { { vm.ping.report() } }
+    Tool.TRACE -> { { vm.trace.report() } }
+    Tool.MTR -> { { vm.mtr.report() } }
+    Tool.SPEEDTEST -> { { vm.speedtest.report() } }
+    Tool.MONITOR -> { { vm.monitor.report() } }
+    Tool.PORTS -> { { vm.ports.report() } }
+    Tool.DNS -> { { vm.dns.report() } }
+    Tool.WHOIS -> { { vm.whois.report() } }
+    Tool.PROPAGATION -> { { vm.propagation.report() } }
+    Tool.HTTP -> { { vm.http.report() } }
+    Tool.CERTS -> { { vm.certs.report() } }
+    Tool.MAIL -> { { vm.mail.report() } }
+    Tool.DNSBL -> { { vm.dnsbl.report() } }
+    Tool.IPCALC -> { { vm.ipcalc.report() } }
+    Tool.WOL -> { { vm.wol.report() } }
+    Tool.CONVERTERS -> null
+}
+
+/** Кнопка «Экспорт»: поделиться отчётом или сохранить его как TXT / PDF. */
+@Composable
+private fun ExportAction(title: String, report: () -> String) {
+    val ctx = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf("") }
+    val saveTxt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) ReportExport.writeText(ctx, uri, pending)
+    }
+    val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) ReportExport.writePdf(ctx, uri, pending)
+    }
+    fun doc(): String? {
+        val body = report()
+        if (body.isBlank()) {
+            Toast.makeText(ctx, "Отчёт появится после запуска проверки", Toast.LENGTH_SHORT).show()
+            return null
+        }
+        return ReportExport.document(title, body)
+    }
+    Box {
+        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Share, "Экспорт отчёта") }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(text = { Text("Поделиться…") }, onClick = {
+                menu = false; doc()?.let { ReportExport.share(ctx, title, it) }
+            })
+            DropdownMenuItem(text = { Text("Сохранить как текст…") }, onClick = {
+                menu = false; doc()?.let { pending = it; saveTxt.launch(ReportExport.fileName(title, "txt")) }
+            })
+            DropdownMenuItem(text = { Text("Сохранить как PDF…") }, onClick = {
+                menu = false; doc()?.let { pending = it; savePdf.launch(ReportExport.fileName(title, "pdf")) }
+            })
         }
     }
 }

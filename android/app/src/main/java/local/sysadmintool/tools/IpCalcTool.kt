@@ -175,3 +175,23 @@ private fun V6View(b: ByteArray, prefix: Int) {
         KV("Тип", IPv6.kind(b), mono = false)
     }
 }
+
+fun IpCalcState.report(): String = when (val p = parse(input)) {
+    is Parsed.V4 -> {
+        val r = p.r
+        buildString {
+            append("IP калькулятор: $input\n\n")
+            append("Адрес:      ${IPv4.str(r.address)}\n")
+            append("Сеть:       ${IPv4.str(r.network)}/${r.prefix}\n")
+            append("Маска:      ${IPv4.str(r.mask)}\n")
+            append("Wildcard:   ${IPv4.str(r.wildcard)}\n")
+            append("Broadcast:  ${if (r.prefix >= 31) "—" else IPv4.str(r.broadcast)}\n")
+            append("Диапазон:   ${IPv4.str(r.firstHost)} – ${IPv4.str(r.lastHost)}\n")
+            append("Хостов:     ${r.hosts}\n")
+            append("Тип:        ${IPv4.kind(r.address)}\n")
+            append("PTR-зона:   ${r.reverseZone}\n")
+        }
+    }
+    is Parsed.V6 -> "IP калькулятор: $input\n\nАдрес: ${IPv6.compressed(p.addr)}/${p.prefix}\n"
+    else -> ""
+}

@@ -455,7 +455,7 @@ struct MailView: View {
     @ObservedObject var model: MailModel
 
     var body: some View {
-        ToolPage(tool: .mail, subtitle: "MX, SPF, DKIM и DMARC почтового домена с подсказками по исправлению") {
+        ToolPage(tool: .mail, subtitle: "MX, SPF, DKIM и DMARC почтового домена с подсказками по исправлению", report: { model.report }) {
             HStack(spacing: 10) {
                 TextField("Домен или адрес почты", text: $model.domain)
                     .textFieldStyle(.roundedBorder)

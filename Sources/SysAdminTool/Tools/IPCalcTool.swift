@@ -214,7 +214,7 @@ struct IPCalcView: View {
     @ObservedObject var model: IPCalcModel
 
     var body: some View {
-        ToolPage(tool: .ipcalc, subtitle: "Расчёт подсетей IPv4/IPv6: маска, диапазон, broadcast, разбиение") {
+        ToolPage(tool: .ipcalc, subtitle: "Расчёт подсетей IPv4/IPv6: маска, диапазон, broadcast, разбиение", report: { model.report }) {
             HStack {
                 TextField("IP/префикс или IP маска, напр. 10.0.0.5/22 или 2001:db8::1/48", text: $model.input)
                     .textFieldStyle(.roundedBorder)
