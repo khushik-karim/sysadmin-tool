@@ -43,6 +43,28 @@
     <td align="center">MTR (адреса своей сети и провайдера скрыты)</td>
     <td align="center">Проверка почты</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-speedtest.png" alt="Тест скорости: скачивание, отдача, задержка под нагрузкой и график"></td>
+    <td><img src="docs/screenshots/mac-monitor.png" alt="Мониторинг: доступность узлов по ping, TCP и HTTP с историей проверок"></td>
+  </tr>
+  <tr>
+    <td align="center">Тест скорости</td>
+    <td align="center">Мониторинг</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-certs.png" alt="Сроки сертификатов: сколько дней осталось, издатель и ошибки доверия"></td>
+    <td><img src="docs/screenshots/mac-propagation.png" alt="Распространение DNS: ответы 21 публичного DNS-сервера для example.com"></td>
+  </tr>
+  <tr>
+    <td align="center">Сроки сертификатов</td>
+    <td align="center">Распространение DNS</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-dnsbl.png" alt="Спам-списки: проверка домена gmail.com и его адресов по чёрным спискам"></td>
+  </tr>
+  <tr>
+    <td align="center">Спам-списки</td>
+  </tr>
 </table>
 
 ### Android
@@ -60,9 +82,23 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/android-mail.png" width="260" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
+    <td><img src="docs/screenshots/android-speedtest.png" width="260" alt="Тест скорости с графиком скачивания и отдачи"></td>
+    <td><img src="docs/screenshots/android-monitor.png" width="260" alt="Мониторинг узлов с историей проверок"></td>
   </tr>
   <tr>
     <td align="center">Проверка почты</td>
+    <td align="center">Тест скорости</td>
+    <td align="center">Мониторинг</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/android-certs.png" width="260" alt="Сроки сертификатов: дни до окончания и ошибки"></td>
+    <td><img src="docs/screenshots/android-propagation.png" width="260" alt="Распространение DNS по публичным серверам"></td>
+    <td><img src="docs/screenshots/android-dnsbl.png" width="260" alt="Спам-списки: проверка домена gmail.com"></td>
+  </tr>
+  <tr>
+    <td align="center">Сроки сертификатов</td>
+    <td align="center">Распространение DNS</td>
+    <td align="center">Спам-списки</td>
   </tr>
 </table>
 
