@@ -41,6 +41,8 @@ echo "==> Упаковка .app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create "$BIN_STAGE"/$BIN_NAME-* -output "$APP/Contents/MacOS/$BIN_NAME"
+# Убираем отладочную карту и локальные символы: в них пути к исходникам на машине сборки.
+strip -S -x "$APP/Contents/MacOS/$BIN_NAME"
 cp Resources/Info.plist "$APP/Contents/"
 
 if [ ! -f Resources/AppIcon.icns ]; then
