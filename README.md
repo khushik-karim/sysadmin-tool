@@ -35,6 +35,14 @@
     <td align="center">HTTP / SSL</td>
     <td align="center">IP калькулятор</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-mtr.png" alt="MTR: потери и задержка на каждом узле маршрута до 8.8.8.8"></td>
+    <td><img src="docs/screenshots/mac-mail.png" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
+  </tr>
+  <tr>
+    <td align="center">MTR (адреса своей сети и провайдера скрыты)</td>
+    <td align="center">Проверка почты</td>
+  </tr>
 </table>
 
 ### Android
