@@ -31,8 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, lan
     case ping, traceroute, mtr, portscan
-    case dns, whois, http, mail
-    case ipcalc, wol
+    case dns, whois, propagation, http, mail, dnsbl
+    case ipcalc, wol, converters
 
     var id: String { rawValue }
 
@@ -47,10 +47,13 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .portscan: "Сканер портов"
         case .dns: "DNS Lookup"
         case .whois: "Whois"
+        case .propagation: "Распространение DNS"
         case .http: "HTTP / SSL"
         case .mail: "Проверка почты"
+        case .dnsbl: "Спам-списки"
         case .ipcalc: "IP калькулятор"
         case .wol: "Wake-on-LAN"
+        case .converters: "Конвертеры"
         }
     }
 
@@ -65,10 +68,13 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .portscan: "door.left.hand.open"
         case .dns: "globe"
         case .whois: "person.text.rectangle"
+        case .propagation: "globe.europe.africa"
         case .http: "lock.shield"
         case .mail: "envelope.badge.shield.half.filled"
+        case .dnsbl: "hand.raised.slash"
         case .ipcalc: "function"
         case .wol: "power"
+        case .converters: "arrow.left.arrow.right.square"
         }
     }
 
@@ -76,8 +82,8 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .overview, .wifi, .lan: "Сеть"
         case .ping, .traceroute, .mtr, .portscan: "Диагностика"
-        case .dns, .whois, .http, .mail: "DNS и веб"
-        case .ipcalc, .wol: "Утилиты"
+        case .dns, .whois, .http, .mail, .propagation, .dnsbl: "DNS и веб"
+        case .ipcalc, .wol, .converters: "Утилиты"
         }
     }
 
@@ -103,6 +109,9 @@ struct ContentView: View {
     @StateObject private var mail = MailModel()
     @StateObject private var ipcalc = IPCalcModel()
     @StateObject private var wol = WOLModel()
+    @StateObject private var converters = ConvertersModel()
+    @StateObject private var dnsbl = DNSBLModel()
+    @StateObject private var propagation = PropagationModel()
 
     var body: some View {
         NavigationSplitView {
@@ -141,6 +150,9 @@ struct ContentView: View {
         case .mail: MailView(model: mail)
         case .ipcalc: IPCalcView(model: ipcalc)
         case .wol: WOLView(model: wol)
+        case .converters: ConvertersView(model: converters)
+        case .dnsbl: DNSBLView(model: dnsbl)
+        case .propagation: PropagationView(model: propagation)
         }
     }
 }

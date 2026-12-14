@@ -23,6 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Timeline
@@ -61,6 +64,12 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
+import local.sysadmintool.tools.DnsblScreen
+import local.sysadmintool.tools.DnsblState
+import local.sysadmintool.tools.PropagationScreen
+import local.sysadmintool.tools.PropagationState
+import local.sysadmintool.tools.ConvertersScreen
+import local.sysadmintool.tools.ConvertersState
 import local.sysadmintool.tools.DnsState
 import local.sysadmintool.tools.HttpScreen
 import local.sysadmintool.tools.HttpState
@@ -97,10 +106,13 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     PORTS("Сканер портов", "TCP connect-сканирование", Icons.Filled.SettingsEthernet, "Диагностика"),
     DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
     WHOIS("Whois", "Данные о домене, IP или AS", Icons.Filled.Person, "DNS и веб"),
+    PROPAGATION("Распространение DNS", "Запись у 21 DNS-сервера в разных странах", Icons.Filled.Public, "DNS и веб"),
     HTTP("HTTP / SSL", "Ответ, заголовки, тайминги, сертификаты", Icons.Filled.Security, "DNS и веб"),
     MAIL("Проверка почты", "MX, SPF, DKIM, DMARC домена", Icons.Filled.MarkEmailRead, "DNS и веб"),
+    DNSBL("Спам-списки", "Почтовый сервер или домен в чёрных списках", Icons.Filled.Block, "DNS и веб"),
     IPCALC("IP калькулятор", "Подсети IPv4 / IPv6", Icons.Filled.Calculate, "Утилиты"),
     WOL("Wake-on-LAN", "Включение компьютеров по сети", Icons.Filled.PowerSettingsNew, "Утилиты"),
+    CONVERTERS("Конвертеры", "Base64, хэши, JWT, время, пароли, UUID", Icons.Filled.SwapHoriz, "Утилиты"),
 }
 
 /** Состояния инструментов живут в ViewModel: ping и сканы не прерываются при навигации и повороте. */
@@ -118,6 +130,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val mail = MailState(app, viewModelScope)
     val ipcalc = IpCalcState()
     val wol = WolState(app)
+    val dnsbl = DnsblState(app, viewModelScope)
+    val propagation = PropagationState(viewModelScope)
+    val converters = ConvertersState(app, viewModelScope)
 
     init {
         // База производителей по MAC (~40 тыс. записей) загружается в фоне.
@@ -187,6 +202,9 @@ fun App(vm: AppViewModel = viewModel()) {
                 Tool.MAIL -> MailScreen(vm.mail)
                 Tool.IPCALC -> IpCalcScreen(vm.ipcalc)
                 Tool.WOL -> WolScreen(vm.wol)
+                Tool.DNSBL -> DnsblScreen(vm.dnsbl)
+                Tool.PROPAGATION -> PropagationScreen(vm.propagation)
+                Tool.CONVERTERS -> ConvertersScreen(vm.converters)
             }
         }
     }
