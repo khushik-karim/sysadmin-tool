@@ -3,11 +3,13 @@
 [![Последний релиз](https://img.shields.io/github/v/release/khushik-karim/sysadmin-tool?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/khushik-karim/sysadmin-tool/releases/latest)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#скачать)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#скачать)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white)](#скачать)
 
 Нативные приложения с набором инструментов системного администратора:
 
 - **macOS** — SwiftUI (корень репозитория);
-- **Android** — Kotlin + Jetpack Compose (папка [`android/`](android)).
+- **Android** — Kotlin + Jetpack Compose (папка [`android/`](android));
+- **Windows** — C# + Avalonia (папка [`windows/`](windows)).
 
 ## Скачать
 
@@ -17,8 +19,10 @@
 |---|---|---|
 | macOS | [SysAdminTool-macOS.zip](https://github.com/khushik-karim/sysadmin-tool/releases/latest/download/SysAdminTool-macOS.zip) | macOS 14+, Apple Silicon и Intel |
 | Android | [SysAdminTool.apk](https://github.com/khushik-karim/sysadmin-tool/releases/latest/download/SysAdminTool.apk) | Android 8.0+ |
+| Windows | [SysAdminTool-Windows-x64.zip](https://github.com/khushik-karim/sysadmin-tool/releases/latest/download/SysAdminTool-Windows-x64.zip) | Windows 10/11, x64 |
+| Windows ARM | [SysAdminTool-Windows-arm64.zip](https://github.com/khushik-karim/sysadmin-tool/releases/latest/download/SysAdminTool-Windows-arm64.zip) | Windows 11 на ARM |
 
-Приложение для macOS не нотаризовано Apple, поэтому при первом запуске его нужно разрешить: «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». APK подписан отладочным ключом, поэтому Android может показать предупреждение при установке.
+Приложение для macOS не нотаризовано Apple, поэтому при первом запуске его нужно разрешить: «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». APK подписан отладочным ключом, поэтому Android может показать предупреждение при установке. Программа для Windows не подписана сертификатом разработчика: SmartScreen может показать «Система Windows защитила ваш компьютер» — нажмите «Подробнее → Выполнить в любом случае». Установка не нужна: распакуйте архив и запустите `SysAdminTool.exe`.
 
 ## Скриншоты
 
@@ -129,8 +133,8 @@
 
 **Во всех инструментах:**
 
-- **Экспорт отчёта**: на macOS меню «Экспорт» в шапке (скопировать, сохранить как TXT или PDF), на Android кнопка «Поделиться» (отправить, сохранить как TXT или PDF).
-- **Действия с устройством** в сканере LAN и списке сервисов (правый клик на macOS, нажатие на Android): открыть в браузере, SSH, ping, MTR, сканирование портов, добавить в мониторинг, Wake-on-LAN, скопировать IP или MAC.
+- **Экспорт отчёта**: на macOS и Windows меню «Экспорт» в шапке (скопировать, сохранить как TXT или PDF), на Android кнопка «Поделиться» (отправить, сохранить как TXT или PDF).
+- **Действия с устройством** в сканере LAN и списке сервисов (правый клик на macOS и Windows, нажатие на Android): открыть в браузере, SSH, удалённый рабочий стол (Windows), ping, MTR, сканирование портов, добавить в мониторинг, Wake-on-LAN, скопировать IP или MAC.
 
 ## Сборка
 
@@ -177,6 +181,28 @@ sdkmanager --sdk_root=$HOME/Library/Android/sdk "platform-tools" "platforms;andr
 - **История LAN** ведётся по IP-адресу: MAC-адреса соседей Android не отдаёт.
 - **Мониторинг и сроки сертификатов** работают, пока запущено приложение; в фоне Android может приостанавливать проверки ради экономии батареи. Для уведомлений Android 13+ спросит разрешение.
 - **Сервисы в сети**: на время поиска включается приём multicast в Wi-Fi (разрешение `CHANGE_WIFI_MULTICAST_STATE`).
+
+## Windows
+
+Те же 20 инструментов и боковое меню, как на macOS. Windows 10/11, x64 и ARM64. Программа собрана в один самодостаточный `.exe` с встроенным .NET, поэтому ставить ничего не нужно. Интерфейс написан на [Avalonia](https://avaloniaui.net).
+
+Сборка (нужен .NET SDK 11; на Windows — через Git Bash или WSL):
+
+```bash
+windows/build.sh    # → build/SysAdminTool-Windows-x64.zip и build/SysAdminTool-Windows-arm64.zip
+```
+
+Только под одну архитектуру: `RIDS=win-x64 windows/build.sh`. Для отладки на любой системе: `dotnet run --project windows`.
+
+Особенности Windows-версии:
+
+- **Wi-Fi**: сети и текущее подключение читаются через Native Wifi API (`wlanapi.dll`), без разбора вывода `netsh`, поэтому язык системы не важен. Ширина канала, защита и поколение Wi-Fi определяются по маякам точек доступа. В Windows 11 24H2 и новее для списка сетей нужно разрешить доступ к расположению: «Параметры → Конфиденциальность и защита → Расположение → Разрешить классическим приложениям доступ к расположению».
+- **Ping, Traceroute и MTR** работают через системный ICMP API (`IcmpSendEcho`), права администратора не нужны.
+- **Сканер LAN**: ping-опрос подсети и ARP-таблица (`arp -a`). Имена берутся из обратного DNS, а для компьютеров Windows — из NetBIOS.
+- **Сервисы в сети**: при первом поиске брандмауэр Windows может спросить разрешение. Разрешите доступ в частных сетях.
+- **Уведомления** мониторинга и сроков сертификатов приходят как обычные уведомления Windows.
+- **Действия с устройством**: SSH открывается во встроенном OpenSSH (`cmd` → `ssh`), удалённый рабочий стол — через `mstsc`.
+- **Настройки**, списки мониторинга, сертификатов и устройств хранятся в `%APPDATA%\SysAdminTool\settings.json`.
 
 ## Примечания
 
