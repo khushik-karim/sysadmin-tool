@@ -106,6 +106,37 @@
   </tr>
 </table>
 
+### Windows
+
+![Ping: задержка, потери и джиттер с графиком](docs/screenshots/win-ping.png)
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/win-http.png" alt="HTTP / SSL: статус, тайминги и цепочка сертификатов github.com"></td>
+    <td><img src="docs/screenshots/win-mail.png" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
+  </tr>
+  <tr>
+    <td align="center">HTTP / SSL</td>
+    <td align="center">Проверка почты</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win-certs.png" alt="Сроки сертификатов: сколько дней осталось, издатель и ошибки доверия"></td>
+    <td><img src="docs/screenshots/win-propagation.png" alt="Распространение DNS: ответы 21 публичного DNS-сервера для example.com"></td>
+  </tr>
+  <tr>
+    <td align="center">Сроки сертификатов</td>
+    <td align="center">Распространение DNS</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win-ipcalc.png" alt="IP калькулятор: подсеть, двоичное представление и разбиение"></td>
+  </tr>
+  <tr>
+    <td align="center">IP калькулятор</td>
+  </tr>
+</table>
+
+Показано содержимое окна. В Windows сверху будет обычная системная рамка окна.
+
 ## Инструменты
 
 | Раздел | Инструмент | Что умеет |
