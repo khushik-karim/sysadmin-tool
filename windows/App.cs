@@ -37,6 +37,12 @@ public sealed class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        // Экранный диктор и другие средства UI Automation могут «нажать» неактивную кнопку:
+        // Avalonia бросает на это ElementNotEnabledException, который иначе закрывает программу.
+        Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            if (e.Exception is Avalonia.Automation.ElementNotEnabledException) e.Handled = true;
+        };
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             desktop.MainWindow = new MainWindow();
         base.OnFrameworkInitializationCompleted();
