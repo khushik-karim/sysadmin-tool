@@ -71,6 +71,7 @@ public static class ToolList
     [
         new("overview", "Обзор сети", "Интерфейсы, маршрут по умолчанию, DNS и внешний IP", MaterialIconKind.Lan, "Сеть", () => new OverviewTool()),
         new("wifi", "Wi-Fi анализатор", "Текущее подключение, окружающие сети и загрузка каналов", MaterialIconKind.Wifi, "Сеть", () => new WifiTool()),
+        new("heatmap", "Тепловая карта Wi-Fi", "Обойдите помещение и отмечайте на плане, где стоите: покрытие сети строится по замерам", MaterialIconKind.Grid, "Сеть", () => new HeatmapTool()),
         new("lan", "Сканер LAN / ARP", "Поиск устройств в локальной сети (ping-sweep + ARP-таблица)", MaterialIconKind.Monitor, "Сеть", () => new LanTool()),
         new("discovery", "Сервисы в сети", "Принтеры, AirPlay, Chromecast, NAS, умный дом и другие сервисы: Bonjour (mDNS) и UPnP (SSDP)", MaterialIconKind.Cast, "Сеть", () => new DiscoveryTool()),
         new("ping", "Ping", "Проверка доступности узла, задержки, потерь и джиттера", MaterialIconKind.Pulse, "Диагностика", () => new PingTool()),

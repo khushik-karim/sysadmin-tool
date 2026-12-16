@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -129,6 +130,8 @@ import local.sysadmintool.tools.TraceState
 import local.sysadmintool.tools.WhoisScreen
 import local.sysadmintool.tools.WhoisState
 import local.sysadmintool.tools.WifiScreen
+import local.sysadmintool.tools.HeatmapScreen
+import local.sysadmintool.tools.HeatmapState
 import local.sysadmintool.tools.WifiState
 import local.sysadmintool.tools.WolScreen
 import local.sysadmintool.tools.WolState
@@ -136,6 +139,7 @@ import local.sysadmintool.tools.WolState
 enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, val section: String) {
     OVERVIEW("Обзор сети", "Интерфейсы, шлюз, DNS, внешний IP", Icons.Filled.Hub, "Сеть"),
     WIFI("Wi-Fi анализатор", "Сигнал, сети вокруг, загрузка каналов", Icons.Filled.Wifi, "Сеть"),
+    HEATMAP("Тепловая карта Wi-Fi", "Покрытие сети по замерам на плане помещения", Icons.Filled.GridOn, "Сеть"),
     LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
     DISCOVERY("Сервисы в сети", "Принтеры, Chromecast, AirPlay, NAS: Bonjour и UPnP", Icons.Filled.Cast, "Сеть"),
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
@@ -160,6 +164,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val overview = OverviewState(app, viewModelScope)
     val wifi = WifiState(app, viewModelScope)
+    val heatmap = HeatmapState(app, viewModelScope)
     val lan = LanState(app, viewModelScope)
     val ping = PingState(viewModelScope)
     val trace = TraceState(viewModelScope)
@@ -338,6 +343,7 @@ private fun ToolPane(
             when (tool) {
                 Tool.OVERVIEW -> OverviewScreen(vm.overview)
                 Tool.WIFI -> WifiScreen(vm.wifi)
+                Tool.HEATMAP -> HeatmapScreen(vm.heatmap)
                 Tool.LAN -> LanScreen(vm.lan)
                 Tool.PING -> PingScreen(vm.ping)
                 Tool.TRACE -> TraceScreen(vm.trace)
@@ -417,6 +423,7 @@ private fun Sidebar(selected: Tool, open: (Tool) -> Unit) {
 private fun reportFor(vm: AppViewModel, t: Tool): (() -> String)? = when (t) {
     Tool.OVERVIEW -> { { vm.overview.report() } }
     Tool.WIFI -> { { vm.wifi.report() } }
+    Tool.HEATMAP -> { { vm.heatmap.report() } }
     Tool.LAN -> { { vm.lan.report() } }
     Tool.DISCOVERY -> { { vm.discovery.report() } }
     Tool.PING -> { { vm.ping.report() } }

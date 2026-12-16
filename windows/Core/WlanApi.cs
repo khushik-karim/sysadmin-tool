@@ -95,6 +95,49 @@ public static class WlanApi
         finally { WlanCloseHandle(h, IntPtr.Zero); }
     }
 
+    public sealed record Link(string Ssid, string Bssid, int Rssi, int Quality, int Channel);
+
+    const int OpcodeChannelNumber = 8, OpcodeRssi = 0x10000102;
+
+    /// <summary>
+    /// Быстрое чтение текущего подключения для замеров: SSID, BSSID, RSSI в dBm и канал.
+    /// Без сканирования, поэтому подходит для частого опроса. null — нет подключения или не Windows.
+    /// </summary>
+    public static Link? ReadLink()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            if (WlanOpenHandle(2, IntPtr.Zero, out _, out var h) != 0) return null;
+            try
+            {
+                foreach (var (g, desc) in Interfaces(h))
+                {
+                    var guid = g;
+                    var conn = QueryConnection(h, guid, desc, out var bssid);
+                    if (conn == null) continue;
+                    // RSSI из драйвера; если он недоступен — пересчёт из качества (0…100 % ≈ −100…−50 dBm)
+                    var rssi = conn.Quality / 2 - 100;
+                    if (WlanQueryInterface(h, ref guid, OpcodeRssi, IntPtr.Zero, out _, out var pr, IntPtr.Zero) == 0)
+                    {
+                        try { var v = Marshal.ReadInt32(pr); if (v is < 0 and > -127) rssi = v; }
+                        finally { WlanFreeMemory(pr); }
+                    }
+                    var ch = 0;
+                    if (WlanQueryInterface(h, ref guid, OpcodeChannelNumber, IntPtr.Zero, out _, out var pc, IntPtr.Zero) == 0)
+                    {
+                        try { ch = Marshal.ReadInt32(pc); }
+                        finally { WlanFreeMemory(pc); }
+                    }
+                    return new Link(conn.Ssid, bssid ?? "", rssi, conn.Quality, ch);
+                }
+            }
+            finally { WlanCloseHandle(h, IntPtr.Zero); }
+        }
+        catch { }
+        return null;
+    }
+
     static List<(Guid, string)> Interfaces(IntPtr h)
     {
         var res = new List<(Guid, string)>();
