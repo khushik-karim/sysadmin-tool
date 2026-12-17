@@ -174,16 +174,19 @@ public sealed class AirWatchStats
             f.Add(($"Компьютер терял подключение к Wi-Fi на {down} с: роутер перезагружался, сеть отключала устройство или связь пропадала из-за слабого сигнала.", Ui.Red));
         if (drops > 0)
             f.Add(($"Сигнал проседал на 8 dB и больше ({drops} с): препятствие между вами и роутером, движение людей, перемещение ноутбука или роутер снижал мощность.", Ui.Orange));
-        var quiet = st.Episodes.Where(e => e.Loss + e.Spikes > 0 && e.Drops == 0 && e.Down == 0).Sum(e => e.Duration);
+        var quietEps = st.Episodes.Where(e => e.Loss + e.Spikes > 0 && e.Drops == 0 && e.Down == 0).ToList();
+        var quiet = quietEps.Sum(e => e.Duration);
+        int ql = quietEps.Sum(e => e.Loss), qs = quietEps.Sum(e => e.Spikes);
+        var what = ql > 0 && qs > 0 ? "Задержка подскакивала и пакеты терялись" : ql > 0 ? "Пакеты терялись" : "Задержка подскакивала";
         if (quiet > 0)
         {
-            var t = $"Задержка росла и пакеты терялись при ровном сигнале ({quiet} с): эфир занят другими устройствами и соседними сетями, работает источник помех не из Wi-Fi (микроволновка, Bluetooth, радионяня) или перегружен сам роутер.";
+            var t = $"{what} при ровном сигнале ({quiet} с): эфир занят другими устройствами и соседними сетями, работает источник помех не из Wi-Fi (микроволновка, Bluetooth, радионяня) или перегружен сам роутер.";
             if (band == "2.4") t += " В 2,4 ГГц так часто мешает микроволновка — проверьте, совпадают ли всплески с её работой.";
             if (neighbors != null && neighbors.CoCount + neighbors.AdjCount > 0) t += $" Рядом {neighbors.CoCount + neighbors.AdjCount} сет. на вашем и соседних каналах — см. список выше.";
             f.Add((t, Ui.Orange));
         }
         if (st.LossPct is { } l && l >= 2) f.Add(($"Потери до роутера {l.ToString("0.0", inv)} %: звонки и игры будут прерываться. Норма — меньше 1 %.", Ui.Red));
-        if (st.Jitter is { } j && j > 10) f.Add(($"Большой разброс задержки (джиттер {j.ToString("0.0", inv)} мс) — признак борьбы за эфир.", Ui.Orange));
+        if (st.Jitter is { } j && j > 10 && st.Median is { } jm && st.P95 is { } jp && jp - jm > 10) f.Add(($"Большой разброс задержки (джиттер {j.ToString("0.0", inv)} мс) — признак борьбы за эфир.", Ui.Orange));
         return st;
     }
 }

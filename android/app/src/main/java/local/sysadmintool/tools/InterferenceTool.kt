@@ -215,15 +215,18 @@ class AirWatchStats(
                 if (eps.isEmpty() && (lossPct ?: 0.0) < 1) f += "Эфир спокойный: за время наблюдения не было провалов сигнала, скачков задержки и потерь." to Green
                 if (down > 0) f += "Телефон терял подключение к Wi-Fi на $down с: роутер перезагружался, сеть отключала устройство или связь пропадала из-за слабого сигнала." to Red
                 if (drops > 0) f += "Сигнал проседал на 8 dB и больше ($drops с): препятствие между вами и роутером, движение людей, перемещение телефона или роутер снижал мощность." to Orange
-                val quiet = eps.filter { it.loss + it.spikes > 0 && it.drops == 0 && it.down == 0 }.sumOf { it.duration }
+                val quietEps = eps.filter { it.loss + it.spikes > 0 && it.drops == 0 && it.down == 0 }
+                val quiet = quietEps.sumOf { it.duration }
                 if (quiet > 0) {
-                    var t = "Задержка росла и пакеты терялись при ровном сигнале ($quiet с): эфир занят другими устройствами и соседними сетями, работает источник помех не из Wi-Fi (микроволновка, Bluetooth, радионяня) или перегружен сам роутер."
+                    val ql = quietEps.sumOf { it.loss }; val qs = quietEps.sumOf { it.spikes }
+                    val what = if (ql > 0 && qs > 0) "Задержка подскакивала и пакеты терялись" else if (ql > 0) "Пакеты терялись" else "Задержка подскакивала"
+                    var t = "$what при ровном сигнале ($quiet с): эфир занят другими устройствами и соседними сетями, работает источник помех не из Wi-Fi (микроволновка, Bluetooth, радионяня) или перегружен сам роутер."
                     if (band == "2.4 ГГц") t += " В 2,4 ГГц так часто мешает микроволновка — проверьте, совпадают ли всплески с её работой."
                     if (neighbors != null && neighbors.coCount + neighbors.adjCount > 0) t += " Рядом ${neighbors.coCount + neighbors.adjCount} сет. на вашем и соседних каналах."
                     f += t to Orange
                 }
                 if ((lossPct ?: 0.0) >= 2) f += "Потери до роутера ${lossPct!!.fmt(1)} %: звонки и игры будут прерываться. Норма — меньше 1 %." to Red
-                if ((jitter ?: 0.0) > 10) f += "Большой разброс задержки (джиттер ${jitter!!.fmt(1)} мс) — признак борьбы за эфир." to Orange
+                if ((jitter ?: 0.0) > 10 && med != null && p95 != null && p95 - med > 10) f += "Большой разброс задержки (джиттер ${jitter!!.fmt(1)} мс) — признак борьбы за эфир." to Orange
             }
             return AirWatchStats(samples.size, lossPct, med, p95, jitter, eps, disturbed, f)
         }

@@ -228,16 +228,19 @@ struct AirWatchStats {
         if drops > 0 {
             st.findings.append(("antenna.radiowaves.left.and.right.slash", "Сигнал проседал на 8 dB и больше (\(drops) с): препятствие между вами и роутером, движение людей, перемещение устройства или роутер снижал мощность.", .orange))
         }
-        let quiet = eps.filter { $0.loss + $0.spikes > 0 && $0.noiseUp == 0 && $0.drops == 0 && $0.down == 0 }.reduce(0) { $0 + $1.duration }
+        let quietEps = eps.filter { $0.loss + $0.spikes > 0 && $0.noiseUp == 0 && $0.drops == 0 && $0.down == 0 }
+        let quiet = quietEps.reduce(0) { $0 + $1.duration }
         if quiet > 0 {
-            var t = "Задержка росла и пакеты терялись при ровном сигнале\(st.medNoise != nil ? " и шуме" : "") (\(quiet) с): эфир занят другими устройствами и соседними сетями, либо перегружен сам роутер."
+            let ql = quietEps.reduce(0) { $0 + $1.loss }, qs = quietEps.reduce(0) { $0 + $1.spikes }
+            let what = ql > 0 && qs > 0 ? "Задержка подскакивала и пакеты терялись" : ql > 0 ? "Пакеты терялись" : "Задержка подскакивала"
+            var t = "\(what) при ровном сигнале\(st.medNoise != nil ? " и шуме" : "") (\(quiet) с): эфир занят другими устройствами и соседними сетями, либо перегружен сам роутер."
             if let a = neighbors, a.coCount + a.adjCount > 0 { t += " Рядом \(a.coCount + a.adjCount) сет. на вашем и соседних каналах — см. список выше." }
             st.findings.append(("person.3", t, .orange))
         }
         if let l = st.lossPct, l >= 2 {
             st.findings.append(("xmark.octagon", "Потери до роутера \(l.fmt(1)) %: звонки и игры будут прерываться. Норма — меньше 1 %.", .red))
         }
-        if let j = st.jitter, j > 10 {
+        if let j = st.jitter, j > 10, let m = st.median, let p = st.p95, p - m > 10 {
             st.findings.append(("chart.line.uptrend.xyaxis", "Большой разброс задержки (джиттер \(j.fmt(1)) мс) — признак борьбы за эфир.", .orange))
         }
         return st
@@ -658,6 +661,9 @@ struct InterferenceView: View {
 
     private func charts(_ s: AirWatchStats) -> some View {
         let maxX = max(60, model.samples.count)
+        // шкала по данным: иначе Swift Charts тянет её до 0 dBm и линии прижимаются к низу
+        let dbm = model.samples.flatMap { [$0.rssi, $0.noise].compactMap { $0 } }
+        let dbmDomain = (Double(dbm.min() ?? -100) - 5)...(Double(dbm.max() ?? -30) + 5)
         return VStack(alignment: .leading, spacing: 6) {
             Text("Ping до роутера, мс · красные линии — потери, оранжевые полосы — эпизоды помех").font(.caption).foregroundStyle(.secondary)
             Chart {
@@ -693,6 +699,7 @@ struct InterferenceView: View {
                 }
             }
             .chartForegroundStyleScale(["Сигнал": Color.green, "Шум": Color.red])
+            .chartYScale(domain: dbmDomain)
             .chartXScale(domain: 0...maxX)
             .chartXAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let x = v.as(Int.self) { Text(InterferenceModel.clock(x)) } } } }
             .frame(height: 140)
