@@ -11,9 +11,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
     <Product>SysAdmin Tool</Product>
-    <Version>1.5.0</Version>
-    <FileVersion>1.5.0.6</FileVersion>
-    <InformationalVersion>1.5</InformationalVersion>
+    <Version>1.6.0</Version>
+    <FileVersion>1.6.0.7</FileVersion>
+    <InformationalVersion>1.6</InformationalVersion>
     <Company>SysAdmin Tool</Company>
     <Copyright>SysAdmin Tool</Copyright>
     <!-- Без путей к исходникам на машине сборки в итоговом .exe -->

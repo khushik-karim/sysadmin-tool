@@ -599,7 +599,7 @@ public sealed class HttpTool : ToolView
             // Сам запрос — штатным клиентом
             var r0 = sw.Elapsed.TotalMilliseconds;
             using var req = new HttpRequestMessage(new HttpMethod(method), current);
-            req.Headers.UserAgent.ParseAdd("SysAdminTool/1.5 (Windows)");
+            req.Headers.UserAgent.ParseAdd("SysAdminTool/1.6 (Windows)");
             using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             var ttfb = sw.Elapsed.TotalMilliseconds - r0;
             long bytes = 0;

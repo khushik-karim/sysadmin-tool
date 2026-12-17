@@ -41,7 +41,7 @@ public sealed class SpeedTestTool : ToolView
     {
         var h = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(1), MaxConnectionsPerServer = 16, AutomaticDecompression = DecompressionMethods.None };
         var c = new HttpClient(h) { Timeout = Timeout.InfiniteTimeSpan };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("SysAdminTool/1.5 speedtest (Windows)");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("SysAdminTool/1.6 speedtest (Windows)");
         return c;
     }
 
@@ -445,7 +445,7 @@ public sealed class MonitorTool : ToolView
                 try
                 {
                     using var c = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-                    c.DefaultRequestHeaders.UserAgent.ParseAdd("SysAdminTool/1.5 monitor (Windows)");
+                    c.DefaultRequestHeaders.UserAgent.ParseAdd("SysAdminTool/1.6 monitor (Windows)");
                     using var resp = await c.GetAsync(url);
                     if ((int)resp.StatusCode >= 400) return (null, $"HTTP {(int)resp.StatusCode}");
                     await resp.Content.ReadAsByteArrayAsync();
