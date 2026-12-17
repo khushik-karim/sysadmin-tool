@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - Навигация
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
-    case overview, wifi, heatmap, lan, discovery
+    case overview, wifi, heatmap, interference, lan, discovery
     case ping, traceroute, mtr, speedtest, monitor, portscan
     case dns, whois, propagation, http, certs, mail, dnsbl
     case ipcalc, wol, converters
@@ -42,6 +42,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .overview: "Обзор сети"
         case .wifi: "Wi-Fi анализатор"
         case .heatmap: "Тепловая карта Wi-Fi"
+        case .interference: "Помехи Wi-Fi"
         case .lan: "Сканер LAN / ARP"
         case .discovery: "Сервисы в сети"
         case .ping: "Ping"
@@ -68,6 +69,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .overview: "network"
         case .wifi: "wifi"
         case .heatmap: "square.grid.3x3.fill"
+        case .interference: "waveform.badge.exclamationmark"
         case .lan: "desktopcomputer"
         case .discovery: "bonjour"
         case .ping: "waveform.path.ecg"
@@ -91,7 +93,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
 
     var section: String {
         switch self {
-        case .overview, .wifi, .heatmap, .lan, .discovery: "Сеть"
+        case .overview, .wifi, .heatmap, .interference, .lan, .discovery: "Сеть"
         case .ping, .traceroute, .mtr, .portscan, .monitor, .speedtest: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .dnsbl, .certs: "DNS и веб"
         case .ipcalc, .wol, .converters: "Утилиты"
@@ -110,6 +112,7 @@ struct ContentView: View {
     @StateObject private var overview = OverviewModel()
     @StateObject private var wifi = WiFiModel()
     @StateObject private var heatmap = HeatmapModel()
+    @StateObject private var interference = InterferenceModel()
     @StateObject private var lan = LANModel()
     @StateObject private var ping = PingModel()
     @StateObject private var trace = TracerouteModel()
@@ -200,6 +203,7 @@ struct ContentView: View {
         case .overview: OverviewView(model: overview)
         case .wifi: WiFiView(model: wifi)
         case .heatmap: HeatmapView(model: heatmap)
+        case .interference: InterferenceView(model: interference)
         case .lan: LANView(model: lan)
         case .ping: PingView(model: ping)
         case .traceroute: TracerouteView(model: trace)

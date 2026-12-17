@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -94,6 +95,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
+import local.sysadmintool.tools.InterferenceScreen
+import local.sysadmintool.tools.InterferenceState
 import local.sysadmintool.tools.DiscoveryScreen
 import local.sysadmintool.tools.DiscoveryState
 import local.sysadmintool.tools.SpeedTestScreen
@@ -140,6 +143,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     OVERVIEW("Обзор сети", "Интерфейсы, шлюз, DNS, внешний IP", Icons.Filled.Hub, "Сеть"),
     WIFI("Wi-Fi анализатор", "Сигнал, сети вокруг, загрузка каналов", Icons.Filled.Wifi, "Сеть"),
     HEATMAP("Тепловая карта Wi-Fi", "Покрытие сети по замерам на плане помещения", Icons.Filled.GridOn, "Сеть"),
+    INTERFERENCE("Помехи Wi-Fi", "Соседние сети на вашем канале, провалы сигнала, задержка и потери", Icons.Filled.Sensors, "Сеть"),
     LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
     DISCOVERY("Сервисы в сети", "Принтеры, Chromecast, AirPlay, NAS: Bonjour и UPnP", Icons.Filled.Cast, "Сеть"),
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
@@ -165,6 +169,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val overview = OverviewState(app, viewModelScope)
     val wifi = WifiState(app, viewModelScope)
     val heatmap = HeatmapState(app, viewModelScope)
+    val interference = InterferenceState(app, viewModelScope)
     val lan = LanState(app, viewModelScope)
     val ping = PingState(viewModelScope)
     val trace = TraceState(viewModelScope)
@@ -344,6 +349,7 @@ private fun ToolPane(
                 Tool.OVERVIEW -> OverviewScreen(vm.overview)
                 Tool.WIFI -> WifiScreen(vm.wifi)
                 Tool.HEATMAP -> HeatmapScreen(vm.heatmap)
+                Tool.INTERFERENCE -> InterferenceScreen(vm.interference)
                 Tool.LAN -> LanScreen(vm.lan)
                 Tool.PING -> PingScreen(vm.ping)
                 Tool.TRACE -> TraceScreen(vm.trace)
@@ -424,6 +430,7 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> String)? = when (t) {
     Tool.OVERVIEW -> { { vm.overview.report() } }
     Tool.WIFI -> { { vm.wifi.report() } }
     Tool.HEATMAP -> { { vm.heatmap.report() } }
+    Tool.INTERFERENCE -> { { vm.interference.report() } }
     Tool.LAN -> { { vm.lan.report() } }
     Tool.DISCOVERY -> { { vm.discovery.report() } }
     Tool.PING -> { { vm.ping.report() } }
