@@ -658,7 +658,7 @@ public static class Ssdp
 
     public static async Task<List<Reply>> SearchAsync(double seconds, CancellationToken ct)
     {
-        var msg = Encoding.ASCII.GetBytes("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\nUSER-AGENT: Windows/10 UPnP/1.1 SysAdminTool/1.6\r\n\r\n");
+        var msg = Encoding.ASCII.GetBytes("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\nUSER-AGENT: Windows/10 UPnP/1.1 SysAdminTool/1.7\r\n\r\n");
         var res = new List<Reply>();
         var sockets = new List<UdpClient>();
         foreach (var i in NetInfo.Interfaces().Where(i => i.Up))
