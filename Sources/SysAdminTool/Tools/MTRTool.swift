@@ -356,20 +356,37 @@ final class MTRModel: ObservableObject {
     }
 
     /// Текстовый отчёт в стиле `mtr --report`.
-    var report: String {
-        func f(_ v: Double?) -> String { v.map { String(format: "%6.1f", $0) } ?? "     —" }
-        var s = "MTR до \(host.trimmingCharacters(in: .whitespaces)) (\(target)), раундов: \(completedRounds)\n"
-        s += " #  Узел                                       Потери  Отпр   Посл   Сред   Лучш   Худш  Ст.откл\n"
-        for h in hops {
-            var node = h.ip ?? "???"
-            if !h.name.isEmpty { node += " (\(h.name))" }
-            if !h.otherIPs.isEmpty { node += " +\(h.otherIPs.count)" }
-            let padded = node.count > 42 ? String(node.prefix(41)) + "…" : node.padding(toLength: 42, withPad: " ", startingAt: 0)
-            s += String(format: "%2d. ", h.ttl) + padded
-            s += String(format: " %5.1f%% %5d ", h.loss, h.sent)
-            s += [f(h.last), f(h.avg), f(h.best), f(h.worst), f(h.stdev)].joined(separator: " ") + "\n"
+    var report: Report {
+        guard !hops.isEmpty else { return Report() }
+        var r = Report("До \(host.trimmingCharacters(in: .whitespaces)) (\(target)) · раундов: \(completedRounds)")
+        let last = hops.last
+        let worst = hops.max { $0.loss < $1.loss }
+        r.metrics([
+            RMetric("Хопов", "\(hops.count)"),
+            RMetric("Задержка до цели", msText(last?.avg), latencyTone(last?.avg)),
+            RMetric("Потери у цели", String(format: "%.1f %%", last?.loss ?? 0), lossTone(last?.loss ?? 0)),
+            RMetric("Худший участок", worst.map { String(format: "%.0f %%", $0.loss) } ?? "—", lossTone(worst?.loss ?? 0),
+                    note: worst.map { "хоп \($0.ttl)" }),
+        ])
+        r.chart(RChart(title: "Задержка по хопам", unit: "мс",
+                       series: [RSeries(name: "Средняя", values: hops.map(\.avg)),
+                                RSeries(name: "Худшая", values: hops.map(\.worst), tone: .warn)],
+                       xLabels: hops.map { "\($0.ttl)" }, bars: true))
+        if hops.contains(where: { $0.loss > 0 }) {
+            r.chart(RChart(title: "Потери по хопам", unit: "%", series: [RSeries(name: "", values: hops.map(\.loss), tone: .bad)],
+                           xLabels: hops.map { "\($0.ttl)" }, bars: true,
+                           caption: "Потери только на промежуточном узле при нормальной цели обычно не страшны: роутеры отвечают на ping с низким приоритетом."))
         }
-        return s
+        r.table(["№", "Узел", ">Потери", ">Отпр", ">Посл", ">Сред", ">Лучш", ">Худш", ">Ст.откл"], hops.map { h in
+            var node = h.ip ?? "???"
+            if !h.name.isEmpty { node += "\n\(h.name)" }
+            if !h.otherIPs.isEmpty { node += " +\(h.otherIPs.count)" }
+            func f(_ v: Double?) -> RCell { RCell(v.map { String(format: "%.1f", $0) } ?? "—") }
+            return [RCell("\(h.ttl)"), RCell(node, h.ip == nil ? .muted : .plain, mono: true),
+                    RCell(String(format: "%.1f %%", h.loss), h.loss > 0 ? lossTone(h.loss) : .plain), RCell("\(h.sent)"),
+                    f(h.last), RCell(h.avg.map { String(format: "%.1f", $0) } ?? "—", latencyTone(h.avg)), f(h.best), f(h.worst), f(h.stdev)]
+        })
+        return r
     }
 }
 
@@ -406,7 +423,7 @@ struct MTRView: View {
                     }
                 }
                 Spacer()
-                if !model.hops.isEmpty { CopyButton(text: model.report) }
+                if !model.hops.isEmpty { CopyButton(text: ReportExporter.text(title: "MTR", report: model.report)) }
             }
 
             Table(model.hops) {

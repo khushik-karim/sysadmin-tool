@@ -6,7 +6,7 @@ struct ToolPage<Content: View>: View {
     let tool: Tool
     let subtitle: String
     /// Текст отчёта для кнопки «Экспорт»; nil — кнопки нет.
-    var report: (() -> String)? = nil
+    var report: (() -> Report)? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -22,10 +22,11 @@ struct ToolPage<Content: View>: View {
                     Text(subtitle).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if let report { ExportMenu(title: tool.title, text: report) }
+                if let report { ExportMenu(title: tool.title, report: report) }
             }
             content
         }
+        .focusedSceneValue(\.toolReport, report.map { ToolReport(title: tool.title, make: $0) })
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -181,42 +182,97 @@ extension Double {
 
 // MARK: - Экспорт отчётов
 
-/// Меню «Экспорт»: скопировать отчёт, сохранить как текст или PDF.
+/// Меню «Экспорт»: скопировать отчёт, сохранить PDF, HTML или текст, открыть в браузере.
 struct ExportMenu: View {
     let title: String
-    let text: () -> String
+    let report: () -> Report
 
     var body: some View {
         Menu {
-            if text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if report().isEmpty {
                 Text("Отчёт появится после запуска проверки")
             }
-            Button { Clipboard.copy(ReportExporter.document(title: title, body: text())) } label: {
-                Label("Скопировать отчёт", systemImage: "doc.on.doc")
+            Button { ReportExporter.open(title: title, report: report()) } label: {
+                Label("Открыть в браузере", systemImage: "safari")
+            }
+            Button { Clipboard.copy(ReportExporter.text(title: title, report: report())) } label: {
+                Label("Скопировать текстом", systemImage: "doc.on.doc")
             }
             Divider()
-            Button { ReportExporter.save(title: title, body: text(), pdf: false) } label: {
-                Label("Сохранить как текст…", systemImage: "doc.plaintext")
-            }
-            Button { ReportExporter.save(title: title, body: text(), pdf: true) } label: {
+            Button { ReportExporter.save(title: title, report: report(), kind: .pdf) } label: {
                 Label("Сохранить как PDF…", systemImage: "doc.richtext")
+            }
+            Button { ReportExporter.save(title: title, report: report(), kind: .html) } label: {
+                Label("Сохранить как HTML…", systemImage: "globe")
+            }
+            Button { ReportExporter.save(title: title, report: report(), kind: .text) } label: {
+                Label("Сохранить как текст…", systemImage: "doc.plaintext")
             }
         } label: {
             Label("Экспорт", systemImage: "square.and.arrow.up")
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Скопировать или сохранить отчёт")
+        .help("Отчёт с таблицами и графиками: PDF, HTML или текст")
+    }
+}
+
+/// Отчёт открытого инструмента — для команд меню «Отчёт».
+struct ToolReport {
+    let title: String
+    let make: () -> Report
+}
+
+private struct ToolReportKey: FocusedValueKey { typealias Value = ToolReport }
+
+extension FocusedValues {
+    var toolReport: ToolReport? {
+        get { self[ToolReportKey.self] }
+        set { self[ToolReportKey.self] = newValue }
+    }
+}
+
+struct ReportCommands: Commands {
+    @FocusedValue(\.toolReport) private var current
+
+    var body: some Commands {
+        CommandMenu("Отчёт") {
+            Group {
+                Button("Открыть в браузере") { current.map { ReportExporter.open(title: $0.title, report: $0.make()) } }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("Скопировать текстом") { current.map { Clipboard.copy(ReportExporter.text(title: $0.title, report: $0.make())) } }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                Divider()
+                Button("Сохранить как PDF…") { current.map { ReportExporter.save(title: $0.title, report: $0.make(), kind: .pdf) } }
+                    .keyboardShortcut("e", modifiers: .command)
+                Button("Сохранить как HTML…") { current.map { ReportExporter.save(title: $0.title, report: $0.make(), kind: .html) } }
+                Button("Сохранить как текст…") { current.map { ReportExporter.save(title: $0.title, report: $0.make(), kind: .text) } }
+            }
+            .disabled(current == nil)
+        }
     }
 }
 
 enum ReportExporter {
-    static func document(title: String, body: String) -> String {
+    enum Kind { case pdf, html, text }
+
+    static var dateString: String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ru_RU")
         f.dateFormat = "d MMMM yyyy, HH:mm"
-        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "SysAdmin Tool — \(title)\n\(f.string(from: Date()))\n\n" + (text.isEmpty ? "Нет данных: сначала запустите проверку." : text) + "\n"
+        return f.string(from: Date())
+    }
+
+    static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    static func text(title: String, report: Report) -> String {
+        ReportText.render(title: title, date: dateString, report)
+    }
+
+    static func html(title: String, report: Report) -> String {
+        ReportHTML.render(title: title, date: dateString, version: version, report)
     }
 
     static func fileName(_ title: String) -> String {
@@ -227,46 +283,27 @@ enum ReportExporter {
     }
 
     @MainActor
-    static func save(title: String, body: String, pdf: Bool) {
+    static func save(title: String, report: Report, kind: Kind) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = fileName(title) + (pdf ? ".pdf" : ".txt")
-        panel.allowedContentTypes = [pdf ? .pdf : .plainText]
+        let ext = switch kind { case .pdf: "pdf"; case .html: "html"; case .text: "txt" }
+        panel.nameFieldStringValue = fileName(title) + "." + ext
+        panel.allowedContentTypes = [kind == .pdf ? .pdf : kind == .html ? .html : .plainText]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let doc = document(title: title, body: body)
-        if pdf {
-            writePDF(doc, to: url)
-        } else {
-            try? doc.write(to: url, atomically: true, encoding: .utf8)
+        switch kind {
+        case .pdf: HTMLToPDF.write(html(title: title, report: report), to: url)
+        case .html: try? html(title: title, report: report).write(to: url, atomically: true, encoding: .utf8)
+        case .text: try? text(title: title, report: report).write(to: url, atomically: true, encoding: .utf8)
         }
     }
 
-    /// A4, моноширинный шрифт, перенос строк и разбиение на страницы средствами печати AppKit.
+    /// Сохраняет HTML во временную папку и открывает его браузером по умолчанию.
     @MainActor
-    static func writePDF(_ text: String, to url: URL) {
-        let info = NSPrintInfo()
-        info.paperSize = NSSize(width: 595, height: 842)
-        info.topMargin = 40; info.bottomMargin = 40; info.leftMargin = 40; info.rightMargin = 40
-        info.horizontalPagination = .fit
-        info.verticalPagination = .automatic
-        info.isVerticallyCentered = false
-        info.jobDisposition = .save
-        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
-
-        let width = info.paperSize.width - info.leftMargin - info.rightMargin
-        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
-        view.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 9, weight: .regular),
-            .foregroundColor: NSColor.black,
-        ]))
-        view.backgroundColor = .white
-        view.isVerticallyResizable = true
-        view.textContainer?.widthTracksTextView = true
-        view.sizeToFit()
-
-        let op = NSPrintOperation(view: view, printInfo: info)
-        op.showsPrintPanel = false
-        op.showsProgressPanel = false
-        op.run()
+    static func open(title: String, report: Report) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("SysAdminTool-reports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(fileName(title) + ".html")
+        guard (try? html(title: title, report: report).write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        NSWorkspace.shared.open(url)
     }
 }

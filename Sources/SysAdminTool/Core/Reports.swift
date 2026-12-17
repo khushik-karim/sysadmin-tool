@@ -1,172 +1,297 @@
 import Foundation
 
-// Текстовые отчёты инструментов для экспорта (TXT/PDF) из шапки страницы.
-// Пустая строка — отчёта пока нет (инструмент не запускали).
+// Отчёты инструментов для «Экспорта»: итоги, таблицы, графики и выводы.
+// Пустой отчёт — инструмент ещё не запускали.
 
-private func pad(_ s: String, _ n: Int) -> String {
-    s.padding(toLength: max(n, s.count), withPad: " ", startingAt: 0)
+func msText(_ v: Double?) -> String { v.map { String(format: "%.1f мс", $0) } ?? "—" }
+
+/// Цвет для процента потерь: до 1 % — норма, до 5 % — заметно, больше — плохо.
+func lossTone(_ v: Double) -> RTone { v < 1 ? .good : v < 5 ? .warn : .bad }
+
+/// Цвет для задержки: до 50 мс — хорошо, до 150 мс — терпимо.
+func latencyTone(_ v: Double?) -> RTone {
+    guard let v else { return .muted }
+    return v < 50 ? .good : v < 150 ? .warn : .bad
 }
 
-private func ms(_ v: Double?) -> String { v.map { String(format: "%.1f мс", $0) } ?? "—" }
-
 extension PingModel {
-    var report: String {
-        guard sent > 0 else { return "" }
-        var out = "Ping \(host)\n"
-        out += "Отправлено \(sent), получено \(received), потери \(String(format: "%.1f", loss))%\n"
-        out += "Задержка: мин \(ms(minT)), средн \(ms(avgT)), макс \(ms(maxT)), джиттер \(ms(jitter))\n\n"
-        return out + runner.output
+    var report: Report {
+        guard sent > 0 else { return Report() }
+        var r = Report("Узел \(host)")
+        r.metrics([
+            RMetric("Отправлено", "\(sent)"),
+            RMetric("Получено", "\(received)"),
+            RMetric("Потери", String(format: "%.1f %%", loss), lossTone(loss)),
+            RMetric("Средняя задержка", msText(avgT), latencyTone(avgT), note: "мин \(msText(minT)) · макс \(msText(maxT))"),
+            RMetric("Джиттер", msText(jitter), (jitter ?? 0) > 30 ? .warn : .plain),
+        ])
+        r.chart(RChart(title: "Задержка по запросам", unit: "мс",
+                       series: [RSeries(name: "", values: samples.map(\.time))],
+                       xLabels: samples.map { "#\($0.seq)" },
+                       marks: samples.enumerated().filter { $0.element.time == nil }.map(\.offset),
+                       caption: samples.contains { $0.time == nil } ? "Красные линии — потерянные пакеты." : nil))
+        var notes: [(RTone, String)] = []
+        if received == 0 { notes.append((.bad, "Узел не ответил ни на один запрос.")) }
+        else if loss >= 5 { notes.append((.bad, "Высокие потери — соединение нестабильно.")) }
+        else if loss > 0 { notes.append((.warn, "Были единичные потери пакетов.")) }
+        else { notes.append((.good, "Все пакеты дошли.")) }
+        if let j = jitter, j > 30 { notes.append((.warn, "Большой разброс задержки — возможны проблемы со звонками и играми.")) }
+        r.notes(notes)
+        r.heading("Вывод команды")
+        r.pre(runner.output)
+        return r
     }
 }
 
 extension TracerouteModel {
-    var report: String { runner.output.isEmpty ? "" : "Traceroute \(host)\n\n" + runner.output }
+    var report: Report {
+        guard !runner.output.isEmpty else { return Report() }
+        var r = Report("До \(host)")
+        // Строки вида « 3  10.0.0.1  4.1 ms  3.9 ms *»
+        var rows: [[RCell]] = []
+        var avg: [Double?] = []
+        var labels: [String] = []
+        for line in runner.output.split(separator: "\n") {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            guard let ttl = parts.first.flatMap({ Int($0) }) else { continue }
+            var times: [Double] = []
+            for (i, p) in parts.enumerated() where p == "ms" { if i > 0, let v = Double(parts[i - 1]) { times.append(v) } }
+            let host = parts.dropFirst().first { $0 != "*" && Double($0) == nil && $0 != "ms" } ?? "*"
+            let lost = parts.filter { $0 == "*" }.count
+            let a = times.isEmpty ? nil : times.reduce(0, +) / Double(times.count)
+            rows.append([RCell("\(ttl)"), RCell(host, host == "*" ? .muted : .plain, mono: true),
+                         RCell(msText(a), latencyTone(a)), RCell(times.map { String(format: "%.1f", $0) }.joined(separator: " / ")),
+                         RCell(lost > 0 ? "\(lost)" : "—", lost > 0 ? .warn : .muted)])
+            avg.append(a)
+            labels.append("\(ttl)")
+        }
+        let last = avg.last ?? nil
+        r.metrics([RMetric("Хопов", "\(rows.count)"), RMetric("Задержка до цели", msText(last), latencyTone(last))])
+        r.chart(RChart(title: "Средняя задержка по хопам", unit: "мс", series: [RSeries(name: "", values: avg)], xLabels: labels, bars: true))
+        r.table(["№", "Узел", ">Средняя", "Замеры, мс", ">Без ответа"], rows)
+        r.heading("Вывод команды")
+        r.pre(runner.output)
+        return r
+    }
 }
 
 extension WhoisModel {
-    var report: String { runner.output.isEmpty ? "" : "Whois \(query)\n\n" + runner.output }
+    var report: Report {
+        guard !runner.output.isEmpty else { return Report() }
+        var r = Report("Запрос: \(query)")
+        // Ключевые поля — наверх
+        let keys = ["domain name", "registrar", "creation date", "registry expiry date", "expiry date", "paid-till",
+                    "name server", "nserver", "org", "orgname", "netname", "country", "cidr", "inetnum", "origin"]
+        var pairs: [(String, RCell)] = []
+        var seen = Set<String>()
+        for line in runner.output.split(separator: "\n") {
+            guard let c = line.firstIndex(of: ":") else { continue }
+            let k = line[..<c].trimmingCharacters(in: .whitespaces)
+            let v = line[line.index(after: c)...].trimmingCharacters(in: .whitespaces)
+            guard !v.isEmpty, keys.contains(k.lowercased()), !seen.contains(k.lowercased() + v) else { continue }
+            seen.insert(k.lowercased() + v)
+            if pairs.count < 16 { pairs.append((k, RCell(v))) }
+        }
+        if !pairs.isEmpty { r.heading("Главное"); r.pairs(pairs) }
+        r.heading("Полный ответ")
+        r.pre(runner.output)
+        return r
+    }
 }
 
 extension PortScanModel {
-    var report: String {
-        guard !results.isEmpty else { return "" }
-        var out = "Сканирование портов \(host)\n"
-        out += "Проверено \(scanned) из \(total), открыто \(openCount)"
-        if let e = elapsed { out += String(format: " за %.1f с", e) }
-        out += "\n\n"
-        for r in results.sorted(by: { $0.port < $1.port }) where r.state == .open || !onlyOpen {
-            out += pad(String(r.port), 7) + pad(r.state.rawValue, 13) + pad(r.latencyMs.map { "\($0) мс" } ?? "", 9) + r.service + "\n"
-        }
-        return out
+    var report: Report {
+        guard !results.isEmpty else { return Report() }
+        var r = Report("Узел \(host)")
+        r.metrics([
+            RMetric("Проверено", "\(scanned) из \(total)"),
+            RMetric("Открыто", "\(openCount)", openCount > 0 ? .accent : .muted),
+            RMetric("Время", elapsed.map { String(format: "%.1f с", $0) } ?? "—"),
+        ])
+        let list = results.sorted { $0.port < $1.port }.filter { $0.state == .open || !onlyOpen }
+        r.table(["Порт", "Состояние", ">Отклик", "Служба"], list.map {
+            [RCell("\($0.port)", mono: true), RCell($0.state.rawValue, $0.state == .open ? .good : .muted),
+             RCell($0.latencyMs.map { "\($0) мс" } ?? "—"), RCell($0.service)]
+        })
+        return r
     }
 }
 
 extension DNSModel {
-    var report: String {
-        guard !records.isEmpty || !compare.isEmpty || !raw.isEmpty else { return "" }
-        var out = "DNS: \(name) \(type)\n"
-        if let s = status { out += "Статус: \(s)" + (queryTime.map { ", \($0)" } ?? "") + "\n" }
-        out += "\n"
-        for r in records {
-            out += pad(r.name, 32) + pad(String(r.ttl), 8) + pad(r.type, 8) + r.data + "\n"
+    var report: Report {
+        guard !records.isEmpty || !compare.isEmpty || !raw.isEmpty else { return Report() }
+        var r = Report("\(name) · \(type)")
+        var m: [RMetric] = []
+        if let s = status { m.append(RMetric("Статус", s, s == "NOERROR" ? .good : .bad)) }
+        if let t = queryTime { m.append(RMetric("Время ответа", t)) }
+        m.append(RMetric("Записей", "\(records.count)"))
+        r.metrics(m)
+        if !records.isEmpty {
+            r.heading("Записи")
+            r.table(["Имя", ">TTL", "Тип", "Значение"], records.map {
+                [RCell($0.name, mono: true), RCell("\($0.ttl)"), RCell($0.type, .accent), RCell($0.data, mono: true)]
+            })
         }
         if !compare.isEmpty {
-            out += "\nСравнение резолверов:\n"
-            for c in compare {
-                out += pad(c.label, 20) + pad(c.server, 18) + pad(c.timeMs.map { "\($0) мс" } ?? "—", 9)
-                    + pad(c.status, 10) + c.answers.joined(separator: ", ") + "\n"
-            }
+            r.heading("Сравнение резолверов")
+            r.chart(RChart(title: "Время ответа", unit: "мс",
+                           series: [RSeries(name: "", values: compare.map { $0.timeMs.map(Double.init) })],
+                           xLabels: compare.map(\.label), bars: true))
+            r.table(["Резолвер", "Адрес", ">Время", "Статус", "Ответ"], compare.map {
+                [RCell($0.label), RCell($0.server, mono: true), RCell($0.timeMs.map { "\($0) мс" } ?? "—", latencyTone($0.timeMs.map(Double.init))),
+                 RCell($0.status, $0.status == "NOERROR" ? .good : .bad), RCell($0.answers.joined(separator: "\n"), mono: true)]
+            })
         }
-        return out
+        if records.isEmpty && !raw.isEmpty { r.pre(raw) }
+        return r
     }
 }
 
 extension HTTPModel {
-    var report: String {
-        guard status != nil || error != nil else { return "" }
-        var out = "HTTP \(method) \(url)\n\n"
-        if let e = error { out += "Ошибка: \(e)\n" }
-        if let s = status { out += "Ответ: \(s) \(statusText)\n" }
-        if !httpVersion.isEmpty { out += "Протокол: \(httpVersion)\n" }
-        if !tlsVersion.isEmpty { out += "TLS: \(tlsVersion)\n" }
-        if !remoteAddress.isEmpty { out += "Адрес сервера: \(remoteAddress)\n" }
-        if let t = totalMs { out += String(format: "Время: %.0f мс\n", t) }
-        if let sz = size { out += "Размер: \(ByteCountFormatter.string(fromByteCount: Int64(sz), countStyle: .file))\n" }
-        if !redirects.isEmpty { out += "\nПеренаправления:\n" + redirects.map { "  → \($0)" }.joined(separator: "\n") + "\n" }
+    var report: Report {
+        guard status != nil || error != nil else { return Report() }
+        var r = Report("\(method) \(url)")
+        if let e = error { r.notes([(.bad, "Ошибка: \(e)")]) }
+        var m: [RMetric] = []
+        if let s = status { m.append(RMetric("Ответ", "\(s) \(statusText)", s < 300 ? .good : s < 400 ? .accent : .bad)) }
+        if let t = totalMs { m.append(RMetric("Время", String(format: "%.0f мс", t), t < 500 ? .good : t < 1500 ? .warn : .bad)) }
+        if let sz = size { m.append(RMetric("Размер", ByteCountFormatter.string(fromByteCount: Int64(sz), countStyle: .file))) }
+        if !httpVersion.isEmpty { m.append(RMetric("Протокол", httpVersion)) }
+        if !tlsVersion.isEmpty { m.append(RMetric("TLS", tlsVersion)) }
+        r.metrics(m)
+        if !remoteAddress.isEmpty { r.pairs([("Адрес сервера", RCell(remoteAddress, mono: true))]) }
         if !timings.isEmpty {
-            out += "\nТайминги:\n"
-            for t in timings { out += "  " + pad(t.name, 22) + String(format: "%.1f мс", t.ms) + "\n" }
+            r.heading("Тайминги")
+            r.chart(RChart(title: "Этапы запроса", unit: "мс", series: [RSeries(name: "", values: timings.map(\.ms))],
+                           xLabels: timings.map(\.name), bars: true))
+            r.table(["Этап", ">Время"], timings.map { [RCell($0.name), RCell(String(format: "%.1f мс", $0.ms))] })
+        }
+        if !redirects.isEmpty {
+            r.heading("Перенаправления")
+            r.table(["№", "Адрес"], redirects.enumerated().map { [RCell("\($0.offset + 1)"), RCell($0.element, mono: true)] })
         }
         if !certs.isEmpty {
-            out += "\nСертификаты:\n"
-            let f = DateFormatter()
-            f.dateStyle = .medium
-            for c in certs {
-                out += "  \(c.subject) — выдан \(c.issuer)"
-                if let d = c.notAfter { out += ", до \(f.string(from: d))" + (c.daysLeft.map { " (\($0) дн.)" } ?? "") }
-                out += "\n"
-            }
+            r.heading("Цепочка сертификатов")
+            let f = DateFormatter(); f.locale = Locale(identifier: "ru_RU"); f.dateFormat = "d MMM yyyy"
+            r.table(["Кому выдан", "Кем выдан", "Действует до", ">Осталось"], certs.map { c in
+                let d = c.daysLeft
+                return [RCell(c.subject), RCell(c.issuer), RCell(c.notAfter.map(f.string) ?? "—"),
+                        RCell(d.map { "\($0) дн." } ?? "—", d.map { $0 < 0 ? .bad : $0 < 14 ? .warn : .good } ?? .muted)]
+            })
         }
         if !headers.isEmpty {
-            out += "\nЗаголовки:\n"
-            for h in headers { out += "  \(h.name): \(h.value)\n" }
+            r.heading("Заголовки ответа")
+            r.table(["Заголовок", "Значение"], headers.map { [RCell($0.name, .accent, mono: true), RCell($0.value, mono: true)] })
         }
-        return out
+        return r
     }
 }
 
 extension OverviewModel {
-    var report: String {
-        guard loaded else { return "" }
-        var out = "Обзор сети\n\n"
-        out += "Шлюз: \(gateway ?? "—")" + (defaultInterface.map { " (\($0))" } ?? "") + "\n"
-        out += "DNS: \(dnsServers.isEmpty ? "—" : dnsServers.joined(separator: ", "))\n"
-        if !searchDomains.isEmpty { out += "Домены поиска: \(searchDomains.joined(separator: ", "))\n" }
-        out += "Внешний IPv4: \(publicIPv4 ?? "—")\n"
-        out += "Внешний IPv6: \(publicIPv6 ?? "—")\n\nИнтерфейсы:\n"
-        for i in visibleInterfaces {
-            out += "  \(i.name)\(i.displayName.map { " (\($0))" } ?? ""): \(i.isUp ? "включён" : "выключен")"
-            if let m = i.mac { out += ", MAC \(m)" }
-            out += "\n"
-            for a in i.ipv4 { out += "    IPv4 \(a.address) / \(a.netmask)\n" }
-            for a in i.ipv6 { out += "    IPv6 \(a)\n" }
-        }
-        return out
+    var report: Report {
+        guard loaded else { return Report() }
+        var r = Report()
+        r.metrics([
+            RMetric("Шлюз", gateway ?? "—", note: defaultInterface),
+            RMetric("Внешний IPv4", publicIPv4 ?? "—", .accent),
+            RMetric("Внешний IPv6", publicIPv6 ?? "—"),
+        ])
+        var p: [(String, RCell)] = [("DNS-серверы", RCell(dnsServers.isEmpty ? "—" : dnsServers.joined(separator: ", "), mono: true))]
+        if !searchDomains.isEmpty { p.append(("Домены поиска", RCell(searchDomains.joined(separator: ", ")))) }
+        r.pairs(p)
+        r.heading("Интерфейсы")
+        r.table(["Интерфейс", "Состояние", "MAC", "IPv4", "IPv6"], visibleInterfaces.map { i in
+            [RCell(i.name + (i.displayName.map { "\n\($0)" } ?? "")), RCell(i.isUp ? "включён" : "выключен", i.isUp ? .good : .muted),
+             RCell(i.mac ?? "—", mono: true), RCell(i.ipv4.map { "\($0.address) / \($0.netmask)" }.joined(separator: "\n"), mono: true),
+             RCell(i.ipv6.joined(separator: "\n"), mono: true)]
+        })
+        return r
     }
 }
 
+func signalTone(_ rssi: Int) -> RTone { rssi >= -60 ? .good : rssi >= -70 ? .warn : .bad }
+
 extension WiFiModel {
-    var report: String {
-        guard current.connected || !networks.isEmpty else { return "" }
-        var out = "Wi-Fi\n\n"
+    var report: Report {
+        guard current.connected || !networks.isEmpty else { return Report() }
         let c = current
+        var r = Report(c.connected ? "Сеть \(c.ssid ?? "(имя скрыто)")" : "")
         if c.connected {
-            out += "Подключение: \(c.ssid ?? "(имя скрыто)"), канал \(c.channel) (\(c.band), \(c.width) МГц), \(c.phy)\n"
-            out += "Сигнал \(c.rssi) дБм, шум \(c.noise) дБм, SNR \(c.rssi - c.noise) дБ, скорость \(Int(c.txRate)) Мбит/с, защита \(c.security)\n"
+            r.metrics([
+                RMetric("Канал", "\(c.channel)", note: "\(c.band) · \(c.width) МГц"),
+                RMetric("Сигнал", "\(c.rssi) dBm", signalTone(c.rssi)),
+                RMetric("Шум", "\(c.noise) dBm"),
+                RMetric("SNR", "\(c.rssi - c.noise) dB", c.rssi - c.noise >= 25 ? .good : c.rssi - c.noise >= 15 ? .warn : .bad),
+                RMetric("Скорость", "\(Int(c.txRate)) Мбит/с", note: c.phy),
+                RMetric("Защита", c.security),
+            ])
+        }
+        if samples.count > 1 {
+            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+            r.chart(RChart(title: "Сигнал и шум", unit: "dBm",
+                           series: [RSeries(name: "Сигнал", values: samples.map { Double($0.rssi) }, tone: .good),
+                                    RSeries(name: "Шум", values: samples.map { Double($0.noise) }, tone: .bad)],
+                           xLabels: samples.map { f.string(from: $0.t) }, zero: false))
         }
         if !networks.isEmpty {
-            out += "\nСети вокруг (\(networks.count)):\n"
-            for n in networks.sorted(by: { $0.rssi > $1.rssi }) {
-                out += "  " + pad(n.ssid.isEmpty ? "(скрытая)" : n.ssid, 28) + pad("\(n.rssi) дБм", 9)
-                    + pad("кан. \(n.channel)", 9) + pad(n.band, 9) + pad("\(n.width) МГц", 9) + n.security + "\n"
-            }
+            r.heading("Сети вокруг", "Найдено: \(networks.count)")
+            let chans = Array(Set(networks.map(\.channel))).sorted()
+            r.chart(RChart(title: "Сетей на канале", unit: "шт.",
+                           series: [RSeries(name: "", values: chans.map { ch in Double(networks.filter { $0.channel == ch }.count) })],
+                           xLabels: chans.map(String.init), bars: true))
+            r.table(["Сеть", "BSSID", ">Сигнал", ">Канал", "Диапазон", ">Ширина", "Защита"],
+                    networks.sorted { $0.rssi > $1.rssi }.map { n in
+                        [RCell((n.ssid.isEmpty ? "(скрытая)" : n.ssid) + (n.isCurrent ? " ●" : ""), n.isCurrent ? .accent : .plain),
+                         RCell(n.bssid, mono: true), RCell("\(n.rssi) dBm", signalTone(n.rssi)), RCell("\(n.channel)"),
+                         RCell(n.band), RCell("\(n.width) МГц"), RCell(n.security)]
+                    })
         }
-        return out
+        return r
     }
 }
 
 extension IPCalcModel {
-    var report: String {
+    var report: Report {
         switch parsed {
-        case .v4(let r):
-            var out = "IP калькулятор: \(input)\n\n"
-            out += "Адрес:        \(IPv4Calc.str(r.address))\n"
-            out += "Маска:        \(IPv4Calc.str(r.mask)) (/\(r.prefix))\n"
-            out += "Wildcard:     \(IPv4Calc.str(r.wildcard))\n"
-            out += "Сеть:         \(IPv4Calc.str(r.network))\n"
-            out += "Broadcast:    \(IPv4Calc.str(r.broadcast))\n"
-            out += "Узлы:         \(IPv4Calc.str(r.firstHost)) – \(IPv4Calc.str(r.lastHost)) (\(r.hosts))\n"
-            out += "Тип:          \(IPv4Calc.kind(r.address))\n"
-            out += "Обратная зона: \(r.reverseZone)\n"
-            let (rows, total) = subnets(of: r)
+        case .v4(let x):
+            var r = Report(input)
+            r.metrics([
+                RMetric("Сеть", "\(IPv4Calc.str(x.network))/\(x.prefix)", .accent),
+                RMetric("Узлов", "\(x.hosts)"),
+                RMetric("Тип", IPv4Calc.kind(x.address)),
+            ])
+            r.pairs([
+                ("Адрес", RCell(IPv4Calc.str(x.address), mono: true)),
+                ("Маска", RCell("\(IPv4Calc.str(x.mask)) (/\(x.prefix))", mono: true)),
+                ("Wildcard", RCell(IPv4Calc.str(x.wildcard), mono: true)),
+                ("Broadcast", RCell(IPv4Calc.str(x.broadcast), mono: true)),
+                ("Диапазон узлов", RCell("\(IPv4Calc.str(x.firstHost)) – \(IPv4Calc.str(x.lastHost))", mono: true)),
+                ("Обратная зона", RCell(x.reverseZone, mono: true)),
+            ])
+            let (rows, total) = subnets(of: x)
             if !rows.isEmpty {
-                out += "\nРазбиение на /\(splitPrefix): \(total) подсетей\n"
-                for row in rows { out += "  " + pad(row.network, 20) + pad(row.range, 34) + row.broadcast + "\n" }
+                r.heading("Разбиение на /\(splitPrefix)", "Подсетей: \(total)" + (UInt64(rows.count) < total ? ", показаны первые \(rows.count)" : ""))
+                r.table(["Сеть", "Узлы", "Broadcast"], rows.map { [RCell($0.network, mono: true), RCell($0.range, mono: true), RCell($0.broadcast, mono: true)] })
             }
-            return out
+            return r
         case .v6(let addr, let prefix):
-            return "IP калькулятор: \(input)\n\nАдрес: \(IPv6Calc.compressed(addr))/\(prefix)\nПолная запись: \(IPv6Calc.expanded(addr))\n"
+            var r = Report(input)
+            r.pairs([("Адрес", RCell("\(IPv6Calc.compressed(addr))/\(prefix)", mono: true)),
+                     ("Полная запись", RCell(IPv6Calc.expanded(addr), mono: true))])
+            return r
         default:
-            return ""
+            return Report()
         }
     }
 }
 
 extension WOLModel {
-    var report: String {
-        guard !devices.isEmpty else { return "" }
-        return "Wake-on-LAN: сохранённые устройства\n\n" + devices.map {
-            pad($0.name, 24) + pad($0.mac, 19) + "\($0.broadcast):\($0.port)"
-        }.joined(separator: "\n") + "\n"
+    var report: Report {
+        guard !devices.isEmpty else { return Report() }
+        var r = Report("Сохранённые устройства")
+        r.table(["Имя", "MAC", "Broadcast", ">Порт"], devices.map {
+            [RCell($0.name), RCell($0.mac, mono: true), RCell($0.broadcast, mono: true), RCell("\($0.port)")]
+        })
+        return r
     }
 }

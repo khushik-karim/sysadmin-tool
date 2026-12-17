@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -273,12 +284,22 @@ class DiscoveryState(private val ctx: Context, private val scope: CoroutineScope
         }
     }
 
-    fun report(): String = buildString {
-        append("Сервисы в локальной сети (Bonjour и UPnP)\n$status\n\n")
-        services.groupBy { it.ip.ifEmpty { it.host } }.forEach { (ip, list) ->
-            append("$ip\n")
-            list.forEach { s -> append("  ${s.typeTitle}: ${s.name}${if (s.port > 0) ", порт ${s.port}" else ""}${if (s.details.isNotEmpty()) " — ${s.details}" else ""}\n") }
+    fun report(): Report {
+        if (services.isEmpty()) return Report.EMPTY
+        val r = Report("Bonjour и UPnP")
+        val groups = services.groupBy { it.ip.ifEmpty { it.host } }
+        r.metrics(RMetric("Устройств", "${groups.size}"), RMetric("Сервисов", "${services.size}"))
+        r.text(status)
+        val rows = mutableListOf<List<RCell>>()
+        groups.forEach { (key, list) ->
+            val host = list.firstOrNull { it.host.isNotEmpty() }?.host ?: ""
+            list.sortedBy { it.typeTitle }.forEachIndexed { i, s ->
+                rows += listOf(cell(if (i == 0) key + (if (host.isEmpty() || host == key) "" else "\n$host") else "", mono = true), cell(s.typeTitle, RTone.ACCENT),
+                    cell(s.name), cell(if (s.port > 0) "${s.port}" else "—"), cell(s.source, RTone.MUTED), cell(s.details))
+            }
         }
+        r.table(listOf("Устройство", "Сервис", "Имя", ">Порт", "Источник", "Подробности"), rows)
+        return r
     }
 }
 

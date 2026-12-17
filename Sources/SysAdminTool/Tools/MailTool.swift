@@ -433,19 +433,24 @@ final class MailModel: ObservableObject {
         checks.filter { $0.section == s }.map(\.level).max()
     }
 
-    var report: String {
-        var out = "Проверка почты: \(domain)\n"
+    var report: Report {
+        guard !checks.isEmpty else { return Report() }
+        var r = Report("Домен \(domain)")
+        func tone(_ l: CheckLevel) -> RTone { switch l { case .ok: .good; case .info: .accent; case .warn: .warn; case .fail: .bad } }
+        let fails = checks.filter { $0.level == .fail }.count, warns = checks.filter { $0.level == .warn }.count
+        r.metrics([
+            RMetric("Проверок", "\(checks.count)"),
+            RMetric("В порядке", "\(checks.filter { $0.level == .ok }.count)", .good),
+            RMetric("Предупреждений", "\(warns)", warns > 0 ? .warn : .muted),
+            RMetric("Ошибок", "\(fails)", fails > 0 ? .bad : .muted),
+        ])
         for s in MailSection.allCases {
             let items = checks.filter { $0.section == s }
             guard !items.isEmpty else { continue }
-            out += "\n[\(s.rawValue)]\n"
-            for c in items {
-                let mark = switch c.level { case .ok: "OK  "; case .info: "INFO"; case .warn: "WARN"; case .fail: "FAIL" }
-                out += "\(mark) \(c.title)\n"
-                if !c.detail.isEmpty { out += c.detail.split(separator: "\n").map { "     \($0)" }.joined(separator: "\n") + "\n" }
-            }
+            r.heading(s.rawValue, s.hint)
+            r.notes(items.map { (tone($0.level), $0.title + ($0.detail.isEmpty ? "" : "\n" + $0.detail)) })
         }
-        return out
+        return r
     }
 }
 
@@ -467,7 +472,7 @@ struct MailView: View {
                     .onSubmit { if !model.running { model.start() } }
                 RunButton(isRunning: model.running, startTitle: "Проверить", start: model.start, stop: model.stop)
                 Spacer()
-                if !model.checks.isEmpty { CopyButton(text: model.report) }
+                if !model.checks.isEmpty { CopyButton(text: ReportExporter.text(title: "Проверка почты", report: model.report)) }
             }
 
             HStack(spacing: 6) {

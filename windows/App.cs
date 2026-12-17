@@ -52,7 +52,9 @@ public sealed class App : Application
 /// <summary>Страница инструмента. Экземпляр живёт всё время работы окна: ping и сканы не прерываются при переключении.</summary>
 public abstract class ToolView : UserControl
 {
-    /// <summary>Текст отчёта для «Экспорта»; null — кнопки нет.</summary>
+    /// <summary>Отчёт для «Экспорта» с таблицами и графиками; если его нет — берётся текстовый Report().</summary>
+    public virtual RichReport? Rich() => null;
+    /// <summary>Простой текстовый отчёт (для инструментов без Rich()).</summary>
     public virtual string? Report() => null;
     public virtual bool HasReport => true;
     /// <summary>Вызывается при каждом показе страницы.</summary>
@@ -299,7 +301,7 @@ public sealed class MainWindow : Window
         _headerSub.Text = t.Subtitle;
         ToolTip.SetTip(_headerSub, t.Subtitle);
         var view = View(t);
-        _export.Content = view.HasReport ? ReportExport.ExportButton(t.Title, view.Report, Toast) : null;
+        _export.Content = view.HasReport ? ReportExport.ExportButton(t.Title, () => view.Rich() ?? RichReport.FromText(view.Report()), Toast) : null;
         _content.Content = view;
         view.Shown();
         Prefs.SetString("lastTool", t.Id);

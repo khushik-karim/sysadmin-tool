@@ -257,13 +257,22 @@ public sealed class SpeedTestTool : ToolView
         _chart.Set(new LineChart.Series("down", DownColor, _downSeries), new LineChart.Series("up", UpColor, _upSeries));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_down == null && _pingMs == null) return "";
-        return $"Тест скорости (Cloudflare, узел {(_coloCode.Length > 0 ? _coloCode : "?")})\n\n" +
-               $"Скачивание: {FmtSpeed(_down)} Мбит/с\nОтдача: {FmtSpeed(_up)} Мбит/с\n" +
-               $"Задержка: {_pingMs?.F() ?? "—"} мс, джиттер {_jitterMs?.F() ?? "—"} мс\n" +
-               $"Задержка под нагрузкой: {_loadedMs?.F() ?? "—"} мс\nПередано данных: {_usedMB:0} МБ\n";
+        if (_down == null && _pingMs == null) return null;
+        var r = new RichReport($"Cloudflare, узел {(_coloCode.Length > 0 ? _coloCode : "?")}");
+        static RTone T(double? v) => v is not { } x ? RTone.Muted : x >= 50 ? RTone.Good : x >= 10 ? RTone.Warn : RTone.Bad;
+        r.Metrics(new RMetric("Скачивание", $"{FmtSpeed(_down)} Мбит/с", T(_down)), new RMetric("Отдача", $"{FmtSpeed(_up)} Мбит/с", T(_up)),
+            new RMetric("Задержка", R.Ms(_pingMs), R.Latency(_pingMs), $"джиттер {R.Ms(_jitterMs)}"),
+            new RMetric("Под нагрузкой", R.Ms(_loadedMs), R.Latency(_loadedMs)), new RMetric("Передано", $"{_usedMB:0} МБ"));
+        var n = Math.Max(_downSeries.Count, _upSeries.Count);
+        if (n > 1)
+            r.Chart(new RChart("Скорость во время теста", "Мбит/с", [
+                new RSeries("Скачивание", _downSeries.Concat(Enumerable.Repeat<double?>(null, n - _downSeries.Count)).ToList(), RTone.Accent),
+                new RSeries("Отдача", _upSeries.Concat(Enumerable.Repeat<double?>(null, n - _upSeries.Count)).ToList(), RTone.Good)]));
+        if (_pingMs is { } p && _loadedMs is { } l && l - p > 100)
+            r.Note(RTone.Warn, $"Под нагрузкой задержка выросла на {Math.Round(l - p)} мс — признак переполненных буферов (bufferbloat). Помогает SQM/QoS на роутере.");
+        return r;
     }
 }
 
@@ -518,17 +527,28 @@ public sealed class MonitorTool : ToolView
         }));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_targets.Count == 0) return "";
-        var sb = new StringBuilder($"Мониторинг: {_targets.Count} узлов, интервал {_interval} с\n\n");
-        foreach (var t in _targets)
+        if (_targets.Count == 0) return null;
+        var r = new RichReport($"Интервал проверки {_interval} с");
+        var up = _targets.Count(t => _status.GetValueOrDefault(t.Id)?.Up == true);
+        var down = _targets.Count(t => _status.GetValueOrDefault(t.Id)?.Up == false);
+        r.Metrics(new RMetric("Узлов", $"{_targets.Count}"), new RMetric("Доступны", $"{up}", RTone.Good), new RMetric("Недоступны", $"{down}", down > 0 ? RTone.Bad : RTone.Muted));
+        r.Table(["Узел", "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"], _targets.Select(t =>
         {
             var s = _status.GetValueOrDefault(t.Id);
-            var state = s?.Up switch { true => "доступен", false => "НЕДОСТУПЕН", _ => "не проверен" };
-            sb.Append($"{t.Label,-36} {Target.Title(t.Kind),-9} {state,-11} {(s?.LastMs is { } m ? Fmt.Ms(m) : s?.LastError ?? "—"),-14} доступность {(s?.Uptime is { } u ? u.F(1) + "%" : "—")}\n");
-        }
-        return sb.ToString();
+            var (state, tone) = s?.Up switch { true => ("доступен", RTone.Good), false => ("недоступен", RTone.Bad), _ => ("не проверен", RTone.Muted) };
+            return new[]
+            {
+                R.C(t.Label, mono: true), R.C(Target.Title(t.Kind)), R.C(state, tone), R.C(s?.LastMs is { } m ? R.Ms(m) : s?.LastError ?? "—"),
+                R.C(s?.Uptime is { } u ? $"{u.F(1)} %" : "—", (s?.Uptime ?? 100) < 99 ? RTone.Warn : RTone.Plain),
+                R.C(s != null ? $"{s.Checks}" : "—"), R.C(s != null ? Fmt.Duration(DateTime.Now - s.Since) : "—"),
+            };
+        }));
+        foreach (var t in _targets)
+            if (_status.GetValueOrDefault(t.Id)?.History is { Count: > 1 } h)
+                r.Chart(new RChart(t.Label, "мс", [new RSeries("", h.ToList())]) { Marks = Enumerable.Range(0, h.Count).Where(i => h[i] == null).ToList() });
+        return r;
     }
 }
 
@@ -704,10 +724,16 @@ public sealed class PortScanTool : ToolView
         }));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_total == 0) return "";
-        return $"Сканирование портов {_target}\n{_status.Text}\n\n" + string.Join("\n", _open.Select(o =>
-            $"{o.Port,-7}открыт  {(o.Ms + " мс"),-9}{Ports.Common.GetValueOrDefault(o.Port, "")}")) + "\n";
+        if (_total == 0) return null;
+        var r = new RichReport($"Узел {_target}");
+        r.Metrics(new RMetric("Проверено", $"{_done} из {_total}"), new RMetric("Открыто", $"{_open.Count}", _open.Count > 0 ? RTone.Accent : RTone.Muted));
+        r.Text(_status.Text);
+        r.Table(["Порт", "Состояние", ">Отклик", "Служба"], _open.OrderBy(o => o.Port).Select(o => new[]
+        {
+            R.C($"{o.Port}", mono: true), R.C("открыт", RTone.Good), R.C($"{o.Ms} мс"), R.C(Ports.Common.GetValueOrDefault(o.Port, "")),
+        }));
+        return r;
     }
 }

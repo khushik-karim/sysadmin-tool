@@ -90,21 +90,22 @@ public sealed class OverviewTool : ToolView
         _body.Children.Add(Ui.Card("Интерфейсы", card));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_ifaces.Count == 0) return "";
-        var sb = new StringBuilder();
-        sb.Append($"Публичный IPv4: {_public4}\nПубличный IPv6: {_public6}\nИмя компьютера: {Environment.MachineName}\n\n");
-        foreach (var i in _ifaces.Where(i => i.Up && (i.V4.Count > 0 || i.V6.Count > 0)))
+        if (_ifaces.Count == 0) return null;
+        var r = new RichReport($"Компьютер {Environment.MachineName}");
+        var act = _ifaces.Where(i => i.Up && (i.V4.Count > 0 || i.V6.Count > 0)).ToList();
+        var gw = act.SelectMany(i => i.Gateways).FirstOrDefault();
+        r.Metrics(new RMetric("Шлюз", gw ?? "—"), new RMetric("Внешний IPv4", _public4, RTone.Accent), new RMetric("Внешний IPv6", _public6));
+        r.Heading("Интерфейсы");
+        r.Table(["Интерфейс", "IPv4", "IPv6", "Шлюз", "DNS", "MAC"], act.Select(i => new[]
         {
-            sb.Append($"{i.Name} ({i.Type})\n");
-            for (var k = 0; k < i.V4.Count; k++) sb.Append($"  IPv4 {i.V4[k]}/{(k < i.Prefixes.Count ? i.Prefixes[k] : 0)}\n");
-            foreach (var a in i.V6) sb.Append($"  IPv6 {a.Split('%')[0]}\n");
-            if (i.Gateways.Count > 0) sb.Append($"  Шлюз {string.Join(", ", i.Gateways)}\n");
-            if (i.Dns.Count > 0) sb.Append($"  DNS {string.Join(", ", i.Dns)}\n");
-            if (i.Mac.Length > 0) sb.Append($"  MAC {i.Mac}\n");
-        }
-        return sb.ToString();
+            R.C($"{i.Name}\n{i.Type}"),
+            R.C(string.Join("\n", i.V4.Select((a, k) => $"{a}/{(k < i.Prefixes.Count ? i.Prefixes[k] : 0)}")), mono: true),
+            R.C(string.Join("\n", i.V6.Select(a => a.Split('%')[0])), mono: true),
+            R.C(string.Join("\n", i.Gateways), mono: true), R.C(string.Join("\n", i.Dns), mono: true), R.C(i.Mac, mono: true),
+        }));
+        return r;
     }
 }
 
@@ -238,12 +239,33 @@ public sealed class PingTool : ToolView
         _chart.Set(new LineChart.Series("ping", Ui.Accent, pts));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_samples.Count == 0) return "";
+        if (_samples.Count == 0) return null;
         var v = Values;
-        return $"Ping {_target}\nОтправлено {_samples.Count}, получено {Received}, потери {LossPct.F(1)}%\n" +
-               $"Задержка: мин {Fmt.Ms(v.Count > 0 ? v.Min() : null)}, средн {Fmt.Ms(v.Count > 0 ? v.Average() : null)}, макс {Fmt.Ms(v.Count > 0 ? v.Max() : null)}\n\n{_console.Value}";
+        double? avg = v.Count > 0 ? v.Average() : null;
+        double? jitter = v.Count > 1 ? v.Zip(v.Skip(1), (a, b) => Math.Abs(b - a)).Average() : null;
+        var r = new RichReport($"Узел {_target}");
+        r.Metrics(new RMetric("Отправлено", $"{_samples.Count}"), new RMetric("Получено", $"{Received}"),
+            new RMetric("Потери", $"{LossPct.F(1)} %", R.Loss(LossPct)),
+            new RMetric("Средняя задержка", R.Ms(avg), R.Latency(avg), $"мин {R.Ms(v.Count > 0 ? v.Min() : null)} · макс {R.Ms(v.Count > 0 ? v.Max() : null)}"),
+            new RMetric("Джиттер", R.Ms(jitter), (jitter ?? 0) > 30 ? RTone.Warn : RTone.Plain));
+        var lost = Enumerable.Range(0, _samples.Count).Where(i => _samples[i] == null).ToList();
+        r.Chart(new RChart("Задержка по запросам", "мс", [new RSeries("", _samples.ToList())])
+        {
+            XLabels = Enumerable.Range(1, _samples.Count).Select(i => $"#{i}").ToList(), Marks = lost,
+            Caption = lost.Count > 0 ? "Красные линии — потерянные пакеты." : null,
+        });
+        var notes = new List<(RTone, string)>();
+        if (Received == 0) notes.Add((RTone.Bad, "Узел не ответил ни на один запрос."));
+        else if (LossPct >= 5) notes.Add((RTone.Bad, "Высокие потери — соединение нестабильно."));
+        else if (LossPct > 0) notes.Add((RTone.Warn, "Были единичные потери пакетов."));
+        else notes.Add((RTone.Good, "Все пакеты дошли."));
+        if ((jitter ?? 0) > 30) notes.Add((RTone.Warn, "Большой разброс задержки — возможны проблемы со звонками и играми."));
+        r.Notes(notes);
+        r.Heading("Вывод команды");
+        r.Pre(_console.Value);
+        return r;
     }
 }
 
@@ -332,11 +354,19 @@ public sealed class TraceTool : ToolView
         }));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_hops.Count == 0) return "";
-        return $"Traceroute {_target}\n{_status.Text}\n\n" + string.Join("\n", _hops.Select(h =>
-            $"{h.Ttl,2}  {(h.Ip ?? "*"),-16} {Fmt.Ms(h.Ms),-10} {h.Name}")) + "\n";
+        if (_hops.Count == 0) return null;
+        var r = new RichReport($"До {_target}");
+        var last = _hops[^1].Ms;
+        r.Metrics(new RMetric("Хопов", $"{_hops.Count}"), new RMetric("Задержка до цели", R.Ms(last), R.Latency(last)));
+        r.Text(_status.Text);
+        r.Chart(new RChart("Задержка по хопам", "мс", [new RSeries("", _hops.Select(h => h.Ms).ToList())]) { XLabels = _hops.Select(h => $"{h.Ttl}").ToList(), Bars = true });
+        r.Table(["№", "Узел", "Имя", ">Задержка"], _hops.Select(h => new[]
+        {
+            R.C($"{h.Ttl}"), R.C(h.Ip ?? "*", h.Ip == null ? RTone.Muted : RTone.Plain, true), R.C(h.Name ?? ""), R.C(R.Ms(h.Ms), R.Latency(h.Ms)),
+        }));
+        return r;
     }
 }
 
@@ -489,17 +519,32 @@ public sealed class MtrTool : ToolView
         }));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_hops.Count == 0) return "";
-        var sb = new StringBuilder($"MTR {_target}\n{_status.Text}\n\n № Узел                              Потери  Отпр    Посл    Сред    Лучш    Худш\n");
-        foreach (var h in _hops)
+        if (_hops.Count == 0) return null;
+        var r = new RichReport($"До {_target}");
+        var last = _hops[^1];
+        var worst = _hops.MaxBy(h => h.Loss)!;
+        r.Metrics(new RMetric("Хопов", $"{_hops.Count}"), new RMetric("Задержка до цели", R.Ms(last.Avg), R.Latency(last.Avg)),
+            new RMetric("Потери у цели", $"{last.Loss.F(1)} %", R.Loss(last.Loss)),
+            new RMetric("Худший участок", $"{worst.Loss.F(0)} %", R.Loss(worst.Loss), $"хоп {worst.Ttl}"));
+        r.Text(_status.Text);
+        var labels = _hops.Select(h => $"{h.Ttl}").ToList();
+        r.Chart(new RChart("Задержка по хопам", "мс", [new RSeries("Средняя", _hops.Select(h => h.Avg).ToList()), new RSeries("Худшая", _hops.Select(h => h.Worst).ToList(), RTone.Warn)])
+            { XLabels = labels, Bars = true });
+        if (_hops.Any(h => h.Loss > 0))
+            r.Chart(new RChart("Потери по хопам", "%", [new RSeries("", _hops.Select(h => (double?)h.Loss).ToList(), RTone.Bad)])
+            {
+                XLabels = labels, Bars = true,
+                Caption = "Потери только на промежуточном узле при нормальной цели обычно не страшны: роутеры отвечают на ping с низким приоритетом.",
+            });
+        static RCell F(double? v) => R.C(v?.F(1) ?? "—");
+        r.Table(["№", "Узел", ">Потери", ">Отпр", ">Посл", ">Сред", ">Лучш", ">Худш", ">Ст.откл"], _hops.Select(h => new[]
         {
-            var name = h.Name ?? h.Ip ?? "???";
-            sb.Append($"{h.Ttl,2} {(name.Length > 34 ? name[..34] : name),-34} {(h.Loss.F(1) + "%"),6} {h.Sent,5}");
-            foreach (var v in new[] { h.Last, h.Avg, h.Best, h.Worst }) sb.Append((v?.F(1) ?? "—").PadLeft(8));
-            sb.Append('\n');
-        }
-        return sb.ToString();
+            R.C($"{h.Ttl}"), R.C((h.Ip ?? "???") + (h.Name != null && h.Name != h.Ip ? "\n" + h.Name : ""), h.Ip == null ? RTone.Muted : RTone.Plain, true),
+            R.C($"{h.Loss.F(1)} %", h.Loss > 0 ? R.Loss(h.Loss) : RTone.Plain), R.C($"{h.Sent}"), F(h.Last),
+            R.C(h.Avg?.F(1) ?? "—", R.Latency(h.Avg)), F(h.Best), F(h.Worst), F(h.StDev),
+        }));
+        return r;
     }
 }

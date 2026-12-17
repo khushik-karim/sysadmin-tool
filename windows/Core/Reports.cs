@@ -91,24 +91,33 @@ public static class ReportExport
         root.Arrange(new Rect(size));
         using var rtb = new RenderTargetBitmap(new PixelSize(pw, ph), new Vector(dpi, dpi));
         rtb.Render(root);
+        return Rgb(rtb);
+    }
+
+    /// <summary>Пиксели страницы в RGB со сжатием zlib — для вставки в PDF.</summary>
+    public static byte[] Rgb(RenderTargetBitmap rtb)
+    {
+        int pw = rtb.PixelSize.Width, ph = rtb.PixelSize.Height;
         var stride = pw * 4;
         var buf = new byte[stride * ph];
         unsafe
         {
             fixed (byte* p = buf) rtb.CopyPixels(new PixelRect(0, 0, pw, ph), (nint)p, buf.Length, stride);
         }
-        // BGRA → RGB
+        // BGRA (Windows) или RGBA (другие системы) → RGB
+        var bgr = rtb.Format != Avalonia.Platform.PixelFormat.Rgba8888;
+        int r0 = bgr ? 2 : 0, b0 = bgr ? 0 : 2;
         var rgb = new byte[pw * ph * 3];
         for (int i = 0, j = 0; i < buf.Length; i += 4, j += 3)
         {
-            rgb[j] = buf[i + 2]; rgb[j + 1] = buf[i + 1]; rgb[j + 2] = buf[i];
+            rgb[j] = buf[i + r0]; rgb[j + 1] = buf[i + 1]; rgb[j + 2] = buf[i + b0];
         }
         using var ms = new MemoryStream();
         using (var z = new ZLibStream(ms, CompressionLevel.Optimal, true)) z.Write(rgb);
         return ms.ToArray();
     }
 
-    static void WritePdfImages(Stream s, List<byte[]> pages, int pw, int ph, int dpi)
+    public static void WritePdfImages(Stream s, List<byte[]> pages, int pw, int ph, int dpi)
     {
         var offsets = new List<long>();
         var w = new BinaryWriter(s, Encoding.ASCII, true);
@@ -142,21 +151,30 @@ public static class ReportExport
         w.Flush();
     }
 
-    /// <summary>Кнопка «Экспорт» с меню: скопировать, сохранить TXT или PDF.</summary>
-    public static Button ExportButton(string title, Func<string?> report, Action<string> toast)
+    static string Today => DateTime.Now.ToString("d MMMM yyyy, HH:mm", Ru);
+
+    static string Version =>
+        System.Reflection.Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+')[0] ?? "";
+
+    public static string Text(string title, RichReport r) => ReportText.Render(title, Today, r);
+    public static string Html(string title, RichReport r) => ReportHtml.Render(title, Today, Version, r);
+
+    /// <summary>Кнопка «Экспорт» с меню: открыть в браузере, скопировать, сохранить PDF, HTML или текст.</summary>
+    public static Button ExportButton(string title, Func<RichReport?> report, Action<string> toast)
     {
         var b = Ui.Button("Экспорт", () => { }, MaterialIconKind.ExportVariant);
         var menu = new MenuFlyout();
-        string? Doc()
+        RichReport? Rep()
         {
-            var body = report();
-            if (string.IsNullOrWhiteSpace(body)) { toast("Отчёт появится после запуска проверки"); return null; }
-            return Document(title, body);
+            var r = report();
+            if (r == null || r.IsEmpty) { toast("Отчёт появится после запуска проверки"); return null; }
+            return r;
         }
-        async Task Save(string ext, string typeName, string[] patterns, Action<Stream, string> write)
+        async Task Save(string ext, string typeName, string[] patterns, Action<Stream, RichReport> write)
         {
-            var doc = Doc();
-            if (doc == null) return;
+            var r = Rep();
+            if (r == null) return;
             var top = TopLevel.GetTopLevel(b);
             if (top == null) return;
             var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -171,20 +189,40 @@ public static class ReportExport
             {
                 await using var st = await file.OpenWriteAsync();
                 st.SetLength(0);
-                write(st, doc);
+                write(st, r);
                 toast($"Сохранено: {file.Name}");
             }
             catch (Exception e) { toast($"Не удалось сохранить: {e.Message}"); }
         }
-        var copy = new MenuItem { Header = "Скопировать отчёт" };
-        copy.Click += (_, _) => { var d = Doc(); if (d != null) { Ui.Copy(b, d); toast("Отчёт скопирован"); } };
-        var txt = new MenuItem { Header = "Сохранить как текст…" };
-        txt.Click += async (_, _) => await Save("txt", "Текст", ["*.txt"], WriteText);
+        var open = new MenuItem { Header = "Открыть в браузере" };
+        open.Click += (_, _) =>
+        {
+            var r = Rep();
+            if (r == null) return;
+            try
+            {
+                var dir = Path.Combine(Path.GetTempPath(), "SysAdminTool-reports");
+                Directory.CreateDirectory(dir);
+                var path = Path.Combine(dir, FileName(title, "html"));
+                File.WriteAllText(path, Html(title, r), new UTF8Encoding(true));
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception e) { toast($"Не удалось открыть: {e.Message}"); }
+        };
+        var copy = new MenuItem { Header = "Скопировать текстом" };
+        copy.Click += (_, _) => { var r = Rep(); if (r != null) { Ui.Copy(b, Text(title, r)); toast("Отчёт скопирован"); } };
         var pdf = new MenuItem { Header = "Сохранить как PDF…" };
-        pdf.Click += async (_, _) => await Save("pdf", "PDF", ["*.pdf"], WritePdf);
+        pdf.Click += async (_, _) => await Save("pdf", "PDF", ["*.pdf"], (s, r) => ReportPdf.Write(s, title, Today, Version, r));
+        var html = new MenuItem { Header = "Сохранить как HTML…" };
+        html.Click += async (_, _) => await Save("html", "Веб-страница", ["*.html"], (s, r) => s.Write(new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes(Html(title, r))).ToArray()));
+        var txt = new MenuItem { Header = "Сохранить как текст…" };
+        txt.Click += async (_, _) => await Save("txt", "Текст", ["*.txt"], (s, r) => WriteText(s, Text(title, r)));
+        menu.Items.Add(open);
         menu.Items.Add(copy);
-        menu.Items.Add(txt);
+        menu.Items.Add(new Separator());
         menu.Items.Add(pdf);
+        menu.Items.Add(html);
+        menu.Items.Add(txt);
         b.Flyout = menu;
         return b;
     }

@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -219,18 +230,22 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
         status[t.id] = s
     }
 
-    fun report(): String = buildString {
-        append("Мониторинг узлов (интервал $interval с)\nДоступны: $upCount, недоступны: $downCount, всего: ${targets.size}\n\n")
-        targets.forEach { t ->
+    fun report(): Report {
+        if (targets.isEmpty()) return Report.EMPTY
+        val r = Report("Интервал проверки $interval с")
+        r.metrics(RMetric("Узлов", "${targets.size}"), RMetric("Доступны", "$upCount", RTone.GOOD), RMetric("Недоступны", "$downCount", if (downCount > 0) RTone.BAD else RTone.MUTED))
+        r.table(listOf("Узел", "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"), targets.map { t ->
             val s = status[t.id]
-            append("${t.label} [${t.kind.title}]: ${when (s?.up) { true -> "доступен"; false -> "НЕДОСТУПЕН"; null -> "не проверен" }}")
-            if (s != null) {
-                append(s.lastMs?.let { ", ${it.fmt()} мс" } ?: s.lastError?.let { ", $it" } ?: "")
-                s.uptime?.let { append(", доступность ${it.fmt()}% из ${s.checks} проверок") }
-                append(", в этом состоянии ${duration(System.currentTimeMillis() - s.since)}")
-            }
-            append("\n")
+            val (state, tone) = when (s?.up) { true -> "доступен" to RTone.GOOD; false -> "недоступен" to RTone.BAD; null -> "не проверен" to RTone.MUTED }
+            listOf(cell(t.label, mono = true), cell(t.kind.title), cell(state, tone), cell(s?.lastMs?.let { "${it.fmt()} мс" } ?: s?.lastError ?: "—"),
+                cell(s?.uptime?.let { "${it.fmt()} %" } ?: "—", if ((s?.uptime ?: 100.0) < 99) RTone.WARN else RTone.PLAIN),
+                cell(s?.checks?.toString() ?: "—"), cell(s?.let { duration(System.currentTimeMillis() - it.since) } ?: "—"))
+        })
+        targets.forEach { t ->
+            val h = status[t.id]?.history ?: return@forEach
+            if (h.size > 1) r.chart(RChart(t.label, "мс", listOf(RSeries("", h)), marks = h.indices.filter { h[it] == null }))
         }
+        return r
     }
 
     companion object {

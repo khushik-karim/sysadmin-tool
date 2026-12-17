@@ -474,6 +474,25 @@ public sealed class HeatmapTool : ToolView
         Redraw();
     }
 
+    /// <summary>Картинка карты для отчёта: план, тепловой слой, точки и шкала.</summary>
+    byte[]? RenderPng(int w)
+    {
+        try
+        {
+            var export = new HeatCanvas { Plan = _canvas.Plan, Points = _points, Metric = _metric, ForExport = true };
+            var h = (int)(w / export.Aspect) + 60;
+            export.Overlay = Heat.Render(_points, _metric, export.Aspect);
+            export.Measure(new Size(w, h));
+            export.Arrange(new Rect(0, 0, w, h));
+            using var rtb = new RenderTargetBitmap(new PixelSize(w, h));
+            rtb.Render(export);
+            using var ms = new MemoryStream();
+            rtb.Save(ms);
+            return ms.ToArray();
+        }
+        catch { return null; }
+    }
+
     async void SavePng()
     {
         var top = TopLevel.GetTopLevel(this);
@@ -502,25 +521,28 @@ public sealed class HeatmapTool : ToolView
         catch (Exception e) { Toast($"Не удалось сохранить: {e.Message}"); }
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_points.Count == 0) return "";
-        var sb = new StringBuilder();
-        var r = _points.Select(p => p.Rssi).ToList();
-        sb.AppendLine($"Точек замера: {_points.Count}");
-        sb.AppendLine($"Сигнал: мин {r.Min()} dBm, средн {Math.Round(r.Average())} dBm, макс {r.Max()} dBm");
-        sb.AppendLine($"Слабый сигнал (< −70 dBm): {r.Count(v => v < -70)} точ.");
-        sb.AppendLine();
-        sb.AppendLine("№    X     Y     Сигнал   Ping       Потери  Канал  BSSID              Время");
+        if (_points.Count == 0) return null;
         var inv = CultureInfo.InvariantCulture;
-        for (var k = 0; k < _points.Count; k++)
+        var r = new RichReport($"Точек замера: {_points.Count}");
+        var rs = _points.Select(p => p.Rssi).ToList();
+        var weak = rs.Count(v => v < -70);
+        var pings = _points.Where(p => p.PingMs != null).Select(p => p.PingMs!.Value).Order().ToList();
+        var avg = (int)Math.Round(rs.Average());
+        r.Metrics(new RMetric("Лучший сигнал", $"{rs.Max()} dBm", R.Signal(rs.Max())), new RMetric("Средний", $"{avg} dBm", R.Signal(avg)),
+            new RMetric("Худший", $"{rs.Min()} dBm", R.Signal(rs.Min())), new RMetric("Слабых точек", $"{weak}", weak > 0 ? RTone.Warn : RTone.Good, "сигнал < −70 dBm"),
+            new RMetric("Ping медиана", pings.Count == 0 ? "—" : R.Ms(pings[pings.Count / 2])));
+        if (RenderPng(1000) is { } png) r.Image(png, "Карта покрытия по замерам.");
+        r.Chart(new RChart("Сигнал по точкам", "dBm", [new RSeries("", rs.Select(v => (double?)v).ToList(), RTone.Good)])
+            { XLabels = Enumerable.Range(1, rs.Count).Select(i => $"{i}").ToList(), Bars = rs.Count <= 40, Zero = false });
+        if (weak > 0) r.Note(RTone.Warn, $"В {weak} точк{(weak == 1 ? "е" : "ах")} сигнал слабее −70 dBm: там возможны обрывы видео и звонков. Поможет перенос роутера ближе к центру или mesh-точка.");
+        r.Table(["№", ">Сигнал", ">Ping", ">Потери", ">Канал", "BSSID", "Время"], _points.Select((p, k) => new[]
         {
-            var p = _points[k];
-            sb.Append($"{k + 1}".PadRight(5)).Append(p.X.ToString("0.00", inv).PadRight(6)).Append(p.Y.ToString("0.00", inv).PadRight(6))
-                .Append($"{p.Rssi} dBm".PadRight(9)).Append((p.PingMs is { } m ? m.ToString("0.0", inv) + " мс" : "—").PadRight(11))
-                .Append((p.Loss is { } l ? $"{Math.Round(l)}%" : "—").PadRight(8)).Append($"{p.Channel}".PadRight(7))
-                .Append((p.Bssid ?? "—").PadRight(19)).AppendLine(p.Time.ToString("HH:mm:ss", inv));
-        }
-        return sb.ToString();
+            R.C($"{k + 1}"), R.C($"{p.Rssi} dBm", R.Signal(p.Rssi)), R.C(p.PingMs is { } m ? m.ToString("0.0", inv) + " мс" : "—"),
+            R.C(p.Loss is { } l ? $"{Math.Round(l)} %" : "—", (p.Loss ?? 0) > 0 ? RTone.Warn : RTone.Plain), R.C($"{p.Channel}"),
+            R.C(p.Bssid ?? "—", mono: true), R.C(p.Time.ToString("HH:mm:ss", inv)),
+        }));
+        return r;
     }
 }

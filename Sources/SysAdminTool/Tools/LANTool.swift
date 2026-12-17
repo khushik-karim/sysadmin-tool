@@ -158,18 +158,26 @@ final class LANModel: ObservableObject {
         Store.save("lan.history", history)
     }
 
-    var report: String {
-        var out = "Устройства локальной сети \(subnet)\n"
-        if let s = status { out += s + "\n" }
-        out += "\n"
-        let pad = { (s: String, n: Int) in s.padding(toLength: max(n, s.count), withPad: " ", startingAt: 0) }
-        for h in hosts.sorted(by: { $0.sortKey < $1.sortKey }) {
-            out += pad(h.ip, 16) + pad(h.mac, 19) + pad(h.vendor, 26) + h.hostname + (h.isNew ? "  [НОВОЕ]" : "") + "\n"
+    var report: Report {
+        guard !hosts.isEmpty else { return Report() }
+        var r = Report("Подсеть \(subnet)")
+        let newCount = hosts.filter(\.isNew).count
+        r.metrics([
+            RMetric("Устройств", "\(hosts.count)"),
+            RMetric("Новых", "\(newCount)", newCount > 0 ? .warn : .muted),
+            RMetric("Известно за всё время", "\(history.count)"),
+        ])
+        if let s = status { r.text(s) }
+        let vendors = Dictionary(grouping: hosts) { $0.vendor.isEmpty ? "Неизвестно" : $0.vendor }
+            .map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }.prefix(10)
+        if vendors.count > 1 {
+            r.chart(RChart(title: "Производители", unit: "шт.", series: [RSeries(name: "", values: vendors.map { Double($0.1) })],
+                           xLabels: vendors.map { String($0.0.prefix(14)) }, bars: true))
         }
-        if !history.isEmpty {
-            out += "\nИстория: известно устройств \(history.count)\n"
-        }
-        return out
+        r.table(["IP", "MAC", "Производитель", "Имя", "Отметка"], hosts.sorted { $0.sortKey < $1.sortKey }.map { h in
+            [RCell(h.ip, mono: true), RCell(h.mac, mono: true), RCell(h.vendor), RCell(h.hostname), RCell(h.isNew ? "новое" : "", h.isNew ? .warn : .plain)]
+        })
+        return r
     }
 
     /// Любое подключение к узлу LAN вызывает системный запрос доступа к локальной сети.

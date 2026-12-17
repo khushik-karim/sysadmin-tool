@@ -192,21 +192,28 @@ final class MonitorModel: ObservableObject {
         return "\(s / 86400) дн \(s % 86400 / 3600) ч"
     }
 
-    var report: String {
-        var out = "Мониторинг узлов (интервал \(Int(interval)) с)\n"
-        out += "Доступны: \(upCount), недоступны: \(downCount), всего: \(targets.count)\n\n"
-        for t in targets {
+    var report: Report {
+        guard !targets.isEmpty else { return Report() }
+        var r = Report("Интервал проверки \(Int(interval)) с")
+        r.metrics([
+            RMetric("Узлов", "\(targets.count)"),
+            RMetric("Доступны", "\(upCount)", .good),
+            RMetric("Недоступны", "\(downCount)", downCount > 0 ? .bad : .muted),
+        ])
+        r.table(["Узел", "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"], targets.map { t in
             let s = status[t.id]
-            let state = s?.up == true ? "доступен" : s?.up == false ? "НЕДОСТУПЕН" : "не проверен"
-            out += "\(t.label) [\(t.kind.rawValue)]: \(state)"
-            if let s {
-                out += s.lastMs.map { ", \($0.fmt()) мс" } ?? (s.lastError.map { ", \($0)" } ?? "")
-                out += s.uptime.map { ", доступность \($0.fmt())% из \(s.checks) проверок" } ?? ""
-                out += ", в этом состоянии \(Self.duration(Date().timeIntervalSince(s.since)))"
-            }
-            out += "\n"
+            let (state, tone): (String, RTone) = s?.up == true ? ("доступен", .good) : s?.up == false ? ("недоступен", .bad) : ("не проверен", .muted)
+            return [RCell(t.label, mono: true), RCell(t.kind.rawValue), RCell(state, tone),
+                    RCell(s?.lastMs.map { "\($0.fmt()) мс" } ?? s?.lastError ?? "—"),
+                    RCell(s?.uptime.map { "\($0.fmt()) %" } ?? "—", (s?.uptime ?? 100) < 99 ? .warn : .plain),
+                    RCell(s.map { "\($0.checks)" } ?? "—"), RCell(s.map { Self.duration(Date().timeIntervalSince($0.since)) } ?? "—")]
+        })
+        for t in targets {
+            guard let h = status[t.id]?.history, h.count > 1 else { continue }
+            r.chart(RChart(title: t.label, unit: "мс", series: [RSeries(name: "", values: h)],
+                           marks: h.enumerated().filter { $0.element == nil }.map(\.offset)))
         }
-        return out
+        return r
     }
 }
 

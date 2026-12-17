@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +58,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private val DownColor = Color(0xFF4DA3FF)
@@ -203,16 +216,20 @@ class SpeedTestState(private val scope: CoroutineScope) {
         } else (total - w.second) * 8.0 / ((end - w.first) / 1000.0) / 1e6
     }
 
-    fun report(): String {
-        if (download == null && ping == null) return ""
-        return buildString {
-            append("Тест скорости (Cloudflare, узел ${colo.ifEmpty { "?" }})\n\n")
-            append("Скачивание: ${fmtSpeed(download)} Мбит/с\n")
-            append("Отдача: ${fmtSpeed(upload)} Мбит/с\n")
-            append("Задержка: ${ping?.fmt() ?: "—"} мс, джиттер ${jitter?.fmt() ?: "—"} мс\n")
-            append("Задержка под нагрузкой: ${loadedPing?.fmt() ?: "—"} мс\n")
-            append("Передано данных: ${usedMB.fmt(0)} МБ\n")
-        }
+    fun report(): Report {
+        if (download == null && ping == null) return Report.EMPTY
+        val r = Report("Cloudflare, узел ${colo.ifEmpty { "?" }}")
+        fun tone(v: Double?) = if (v == null) RTone.MUTED else if (v >= 50) RTone.GOOD else if (v >= 10) RTone.WARN else RTone.BAD
+        r.metrics(RMetric("Скачивание", "${fmtSpeed(download)} Мбит/с", tone(download)), RMetric("Отдача", "${fmtSpeed(upload)} Мбит/с", tone(upload)),
+            RMetric("Задержка", msText(ping), latencyTone(ping), "джиттер ${msText(jitter)}"), RMetric("Под нагрузкой", msText(loadedPing), latencyTone(loadedPing)),
+            RMetric("Передано", "${usedMB.fmt(0)} МБ"))
+        val n = max(downSeries.size, upSeries.size)
+        if (n > 1) r.chart(RChart("Скорость во время теста", "Мбит/с", listOf(
+            RSeries("Скачивание", downSeries.toList() + List(n - downSeries.size) { null }, RTone.ACCENT),
+            RSeries("Отдача", upSeries.toList() + List(n - upSeries.size) { null }, RTone.GOOD))))
+        val p = ping; val l = loadedPing
+        if (p != null && l != null && l - p > 100) r.notes(listOf(RTone.WARN to "Под нагрузкой задержка выросла на ${(l - p).roundToInt()} мс — признак переполненных буферов (bufferbloat). Помогает SQM/QoS на роутере."))
+        return r
     }
 }
 

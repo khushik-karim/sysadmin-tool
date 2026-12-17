@@ -156,21 +156,26 @@ public sealed class IpCalcTool : ToolView
             Ui.Kv("Тип", IPv6.Kind(b), mono: false)));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
         var input = _input.Text ?? "";
         switch (Parse(input))
         {
-            case V4 { R: var r }:
+            case V4 { R: var x }:
                 var s = IPv4.Str;
-                return $"IP калькулятор: {input}\n\nАдрес:      {s(r.Address)}\nСеть:       {s(r.Network)}/{r.Prefix}\nМаска:      {s(r.MaskV)}\n" +
-                       $"Wildcard:   {s(r.Wildcard)}\nBroadcast:  {(r.Prefix >= 31 ? "—" : s(r.Broadcast))}\nДиапазон:   {s(r.FirstHost)} – {s(r.LastHost)}\n" +
-                       $"Хостов:     {r.Hosts}\nТип:        {IPv4.Kind(r.Address)}\nPTR-зона:   {r.ReverseZone}\n";
+                var r = new RichReport(input);
+                r.Metrics(new RMetric("Сеть", $"{s(x.Network)}/{x.Prefix}", RTone.Accent), new RMetric("Хостов", $"{x.Hosts}"), new RMetric("Тип", IPv4.Kind(x.Address)));
+                r.Pairs([("Адрес", R.C(s(x.Address), mono: true)), ("Маска", R.C($"{s(x.MaskV)} (/{x.Prefix})", mono: true)),
+                    ("Wildcard", R.C(s(x.Wildcard), mono: true)), ("Broadcast", R.C(x.Prefix >= 31 ? "—" : s(x.Broadcast), mono: true)),
+                    ("Диапазон узлов", R.C($"{s(x.FirstHost)} – {s(x.LastHost)}", mono: true)), ("PTR-зона", R.C(x.ReverseZone, mono: true))]);
+                return r;
             case V6 v:
-                var net = IPv6.Apply(v.Addr, v.Prefix, false);
-                return $"IP калькулятор: {input}\n\nАдрес:     {IPv6.Compressed(v.Addr)}/{v.Prefix}\nПолный:    {IPv6.Expanded(v.Addr)}\n" +
-                       $"Сеть:      {IPv6.Compressed(net)}/{v.Prefix}\nПоследний: {IPv6.Compressed(IPv6.Apply(v.Addr, v.Prefix, true))}\nТип:       {IPv6.Kind(v.Addr)}\n";
-            default: return "";
+                var r6 = new RichReport(input);
+                r6.Pairs([("Адрес", R.C($"{IPv6.Compressed(v.Addr)}/{v.Prefix}", mono: true)), ("Полная запись", R.C(IPv6.Expanded(v.Addr), mono: true)),
+                    ("Сеть", R.C($"{IPv6.Compressed(IPv6.Apply(v.Addr, v.Prefix, false))}/{v.Prefix}", mono: true)),
+                    ("Последний адрес", R.C(IPv6.Compressed(IPv6.Apply(v.Addr, v.Prefix, true)), mono: true)), ("Тип", R.C(IPv6.Kind(v.Addr)))]);
+                return r6;
+            default: return null;
         }
     }
 }

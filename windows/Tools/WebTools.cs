@@ -135,21 +135,29 @@ public sealed class DnsTool : ToolView
         _cmp.IsEnabled = true;
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_resp == null && _cmpRows.Count == 0) return "";
-        var sb = new StringBuilder();
-        if (_resp is { } r)
+        if (_resp == null && _cmpRows.Count == 0) return null;
+        var r = new RichReport($"{_qname} · {_qtype}");
+        if (_resp is { } x)
         {
-            sb.Append($"DNS-запрос: {_qname} {_qtype} через {r.Server}\nСтатус: {r.Status}, {r.TimeMs} мс\n\n");
-            foreach (var rec in r.Records) sb.Append($"{rec.Name}\t{rec.Ttl}\t{rec.Type}\t{rec.Data}\n");
+            r.Metrics(new RMetric("Статус", x.Status, x.Status == "NOERROR" ? RTone.Good : RTone.Bad), new RMetric("Время ответа", $"{x.TimeMs} мс", R.Latency(x.TimeMs)),
+                new RMetric("Записей", $"{x.Records.Count}"), new RMetric("Сервер", x.Server));
+            if (x.Records.Count > 0)
+            {
+                r.Heading("Записи");
+                r.Table(["Имя", ">TTL", "Тип", "Значение"], x.Records.Select(c => new[] { R.C(c.Name, mono: true), R.C($"{c.Ttl}"), R.C(c.Type, RTone.Accent), R.C(c.Data, mono: true) }));
+            }
         }
         if (_cmpRows.Count > 0)
         {
-            sb.Append("\nСравнение резолверов:\n");
-            foreach (var c in _cmpRows) sb.Append($"{c.Label} ({c.Ip}): {(c.Ms is { } m ? m + " мс" : "—")}: {c.Answer.Replace("\n", ", ")}\n");
+            r.Heading("Сравнение резолверов");
+            r.Chart(new RChart("Время ответа", "мс", [new RSeries("", _cmpRows.Select(c => c.Ms is { } m ? (double?)m : null).ToList())])
+                { XLabels = _cmpRows.Select(c => c.Label).ToList(), Bars = true });
+            r.Table(["Резолвер", "Адрес", ">Время", "Ответ"], _cmpRows.Select(c => new[]
+                { R.C(c.Label), R.C(c.Ip, mono: true), R.C(c.Ms is { } m ? $"{m} мс" : "—", R.Latency(c.Ms)), R.C(c.Answer, mono: true) }));
         }
-        return sb.ToString();
+        return r;
     }
 }
 
@@ -219,7 +227,27 @@ public sealed class WhoisTool : ToolView
         if (any) _summary.Children.Insert(0, Ui.Headline("Кратко"));
     }
 
-    public override string? Report() => _raw.Length == 0 ? "" : $"WHOIS: {_query}\n\n{_raw}";
+    public override RichReport? Rich()
+    {
+        if (_raw.Length == 0) return null;
+        var r = new RichReport($"Запрос: {_query}");
+        var keys = new HashSet<string> { "domain name", "registrar", "creation date", "registry expiry date", "expiry date", "paid-till",
+            "name server", "nserver", "org", "orgname", "netname", "country", "cidr", "inetnum", "origin" };
+        var seen = new HashSet<string>();
+        var pairs = new List<(string, RCell)>();
+        foreach (var line in _raw.Split('\n'))
+        {
+            var c = line.IndexOf(':');
+            if (c <= 0) continue;
+            var k = line[..c].Trim(); var v = line[(c + 1)..].Trim();
+            if (v.Length == 0 || !keys.Contains(k.ToLowerInvariant()) || !seen.Add(k.ToLowerInvariant() + v) || pairs.Count >= 16) continue;
+            pairs.Add((k, R.C(v)));
+        }
+        if (pairs.Count > 0) { r.Heading("Главное"); r.Pairs(pairs); }
+        r.Heading("Полный ответ");
+        r.Pre(_raw);
+        return r;
+    }
 }
 
 // ---------------------------------------------------------------- Распространение DNS
@@ -377,20 +405,34 @@ public sealed class PropagationTool : ToolView
         }));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_rows.Count == 0) return "";
+        if (_rows.Count == 0) return null;
         var g = Groups;
-        var sb = new StringBuilder($"Распространение DNS: {_qname} {_qtype}\n{_status.Text}\n\n");
-        for (var i = 0; i < g.Count; i++) sb.Append($"Вариант {i + 1} ({g[i].Count} серв.): {g[i].Key.Replace("\n", ", ")}\n");
-        sb.Append('\n');
-        foreach (var r in _rows)
+        var r = new RichReport($"{_qname} · {_qtype}");
+        var done = _rows.Where(x => x.Done).ToList();
+        var agree = g.Count > 0 ? g[0].Count : 0;
+        r.Metrics(new RMetric("Серверов", $"{_rows.Count}"), new RMetric("Ответили", $"{done.Count(x => x.Ok)}"),
+            new RMetric("Вариантов ответа", $"{g.Count}", g.Count > 1 ? RTone.Warn : RTone.Good),
+            new RMetric("С большинством", $"{agree} из {done.Count}", agree == done.Count ? RTone.Good : RTone.Warn));
+        r.Text(_status.Text);
+        if (g.Count > 0)
         {
-            var v = GroupIndex(r, g) is { } x ? $"вар. {x + 1}" : r.Status;
-            sb.Append($"{r.R.Name} ({r.R.Ip}, {r.R.Country}): {v}{(r.Ttl is { } t ? $", TTL {t}" : "")}{(r.Ms is { } m ? $", {m} мс" : "")}\n");
-            foreach (var a in r.Answers) sb.Append($"    {a}\n");
+            r.Heading("Варианты ответа");
+            r.Table(["Вариант", ">Серверов", "Ответ"], g.Select((x, i) => new[] { R.C($"{i + 1}", i == 0 ? RTone.Good : RTone.Warn), R.C($"{x.Count}"), R.C(x.Key, mono: true) }));
         }
-        return sb.ToString();
+        r.Heading("По серверам");
+        r.Table(["Сервер", "Адрес", "Страна", "Ответ", ">TTL", ">Время"], _rows.Select(x =>
+        {
+            var gi = GroupIndex(x, g);
+            return new[]
+            {
+                R.C(x.R.Name), R.C(x.R.Ip, mono: true), R.C(x.R.Country),
+                R.C(gi is { } i ? $"вариант {i + 1}" : x.Status, gi == 0 ? RTone.Good : x.Ok ? RTone.Warn : RTone.Bad),
+                R.C(x.Ttl?.ToString() ?? "—"), R.C(x.Ms is { } m ? $"{m} мс" : "—"),
+            };
+        }));
+        return r;
     }
 }
 
@@ -697,22 +739,45 @@ public sealed class HttpTool : ToolView
         _out.Children.Add(Ui.Card($"Заголовки ответа ({r.Headers.Count})", hdr));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_res is not { } r) return "";
-        var sb = new StringBuilder($"HTTP-запрос: {r.FinalUrl}\nОтвет: {r.Code} {r.Reason}, IP {r.Ip}, {Fmt.Bytes(r.Bytes)}\n");
-        sb.Append($"DNS {Fmt.Ms(r.DnsMs)}, TCP {Fmt.Ms(r.ConnectMs)}, TLS {Fmt.Ms(r.TlsMs)}, ожидание {Fmt.Ms(r.TtfbMs)}, всего {Fmt.Ms(r.TotalMs)}\n");
-        if (r.Tls != null) sb.Append($"{r.Tls}, {r.Cipher}\n");
-        if (r.Redirects.Count > 0) sb.Append("\nПеренаправления:\n" + string.Join("\n", r.Redirects) + "\n");
-        if (r.Certs.Count > 0)
+        if (_res is not { } x) return null;
+        var r = new RichReport(x.FinalUrl);
+        r.Metrics(new List<RMetric?>
         {
-            sb.Append("\nСертификаты:\n");
-            if (r.TrustError != null) sb.Append($"НЕ ДОВЕРЕН: {r.TrustError}\n");
-            foreach (var c in r.Certs) sb.Append($"  {c.Subject} — издатель {c.Issuer}, до {Fmt.Date(c.NotAfter)}, {c.KeyInfo}\n");
+            new("Ответ", $"{x.Code} {x.Reason}", x.Code < 300 ? RTone.Good : x.Code < 400 ? RTone.Accent : RTone.Bad),
+            new("Время", $"{Math.Round(x.TotalMs)} мс", x.TotalMs < 500 ? RTone.Good : x.TotalMs < 1500 ? RTone.Warn : RTone.Bad),
+            new("Размер", Fmt.Bytes(x.Bytes)),
+            x.Tls != null ? new RMetric("TLS", x.Tls, Note: x.Cipher) : null,
+        }.OfType<RMetric>());
+        r.Pairs([("Адрес сервера", R.C(x.Ip, mono: true))]);
+        if (x.TrustError != null) r.Note(RTone.Bad, $"Сертификат не доверен: {x.TrustError}");
+        var t = new List<(string, double)> { ("DNS", x.DnsMs), ("Соединение", x.ConnectMs) };
+        if (x.TlsMs is { } tls) t.Add(("TLS", tls));
+        t.Add(("Ожидание ответа", x.TtfbMs)); t.Add(("Всего", x.TotalMs));
+        r.Heading("Тайминги");
+        r.Chart(new RChart("Этапы запроса", "мс", [new RSeries("", t.Select(v => (double?)v.Item2).ToList())]) { XLabels = t.Select(v => v.Item1).ToList(), Bars = true });
+        r.Table(["Этап", ">Время"], t.Select(v => new[] { R.C(v.Item1), R.C(R.Ms(v.Item2)) }));
+        if (x.Redirects.Count > 0)
+        {
+            r.Heading("Перенаправления");
+            r.Table(["№", "Адрес"], x.Redirects.Select((u, i) => new[] { R.C($"{i + 1}"), R.C(u, mono: true) }));
         }
-        sb.Append("\nЗаголовки:\n");
-        foreach (var (k, v) in r.Headers) sb.Append($"{k}: {v}\n");
-        return sb.ToString();
+        if (x.Certs.Count > 0)
+        {
+            r.Heading("Цепочка сертификатов");
+            r.Table(["Кому выдан", "Кем выдан", "Действует до", ">Осталось", "Ключ"], x.Certs.Select(c =>
+            {
+                var d = (int)Math.Floor((c.NotAfter - DateTime.Now).TotalDays);
+                return new[] { R.C(c.Subject), R.C(c.Issuer), R.C(Fmt.Date(c.NotAfter)), R.C($"{d} дн.", d < 0 ? RTone.Bad : d < 14 ? RTone.Warn : RTone.Good), R.C(c.KeyInfo) };
+            }));
+        }
+        if (x.Headers.Count > 0)
+        {
+            r.Heading("Заголовки ответа");
+            r.Table(["Заголовок", "Значение"], x.Headers.Select(h => new[] { R.C(h.K, RTone.Accent, true), R.C(h.V, mono: true) }));
+        }
+        return r;
     }
 }
 
@@ -909,18 +974,27 @@ public sealed class CertsTool : ToolView
         }));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_targets.Count == 0) return "";
-        var sb = new StringBuilder("Сроки SSL-сертификатов\n\n");
-        foreach (var t in Sorted)
+        if (_targets.Count == 0) return null;
+        var r = new RichReport($"Сайтов: {_targets.Count}");
+        var soon = _results.Values.Count(c => (c.DaysLeft ?? 999) <= 30);
+        var bad = _results.Values.Count(c => c.Error != null || !c.Trusted);
+        r.Metrics(new RMetric("Проверено", $"{_results.Count} из {_targets.Count}"), new RMetric("Истекают за 30 дней", $"{soon}", soon > 0 ? RTone.Warn : RTone.Good),
+            new RMetric("С ошибками", $"{bad}", bad > 0 ? RTone.Bad : RTone.Good));
+        r.Table(["Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие"], Sorted.Select(t =>
         {
-            var r = _results.GetValueOrDefault(t.Id);
-            if (r == null) sb.Append($"{t.Label}: не проверен\n");
-            else if (r.Error != null) sb.Append($"{t.Label}: ошибка — {r.Error}\n");
-            else sb.Append($"{t.Label}: {(r.DaysLeft is { } d ? DaysText(d) : "?")}, до {(r.NotAfter is { } na ? Fmt.Date(na) : "?")}, {r.Issuer}" +
-                           (r.Trusted ? "" : $" — НЕ ДОВЕРЕН: {r.TrustError}") + (r.Tls.Length > 0 ? $", {r.Tls}" : "") + "\n");
-        }
-        return sb.ToString();
+            var c = _results.GetValueOrDefault(t.Id);
+            if (c == null) return new[] { R.C(t.Label), R.C("не проверен", RTone.Muted), R.C(""), R.C(""), R.C(""), R.C("") };
+            if (c.Error != null) return new[] { R.C(t.Label), R.C("ошибка", RTone.Bad), R.C(c.Error), R.C(""), R.C(""), R.C("") };
+            var d = c.DaysLeft;
+            var tone = d is not { } dd ? RTone.Muted : dd < 8 ? RTone.Bad : dd < 31 ? RTone.Warn : RTone.Good;
+            return new[]
+            {
+                R.C(t.Label, mono: true), R.C(d is { } x ? DaysText(x) : "?", tone), R.C(c.NotAfter is { } na ? Fmt.Date(na) : "?"),
+                R.C(c.Issuer), R.C(c.Tls), R.C(c.Trusted ? "да" : $"нет: {c.TrustError}", c.Trusted ? RTone.Good : RTone.Bad),
+            };
+        }));
+        return r;
     }
 }

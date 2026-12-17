@@ -136,17 +136,35 @@ public sealed class WifiTool : ToolView
         (five ? _chart5 : _chart24).Set(nets, five);
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
         var s = _snap;
-        if (s == null || (s.Networks.Count == 0 && s.Current == null)) return "";
-        var sb = new StringBuilder();
+        if (s == null || (s.Networks.Count == 0 && s.Current == null)) return null;
+        var r = new RichReport(s.Current is { } cur ? $"Сеть {cur.Ssid}" : "");
         if (s.Current is { } c)
-            sb.Append($"Подключение: {c.Ssid} ({c.Bssid}), {c.Phy}, приём {c.RxMbps} / передача {c.TxMbps} Мбит/с, {c.Auth}\n\n");
-        sb.Append($"Сети вокруг ({s.Networks.Count}):\n");
-        foreach (var n in s.Networks)
-            sb.Append($"{(n.Mine ? "*" : " ")} {(n.Ssid.Length > 0 ? n.Ssid : "(скрытая)"),-28} {n.Bssid}  {n.Rssi,4} дБм  кан {n.Channel,3}  {n.WidthMhz,3} МГц  {n.Phy,-8} {n.Security}\n");
-        return sb.ToString();
+        {
+            var mine = s.Networks.FirstOrDefault(n => n.Mine);
+            r.Metrics(new List<RMetric?>
+            {
+                mine != null ? new RMetric("Сигнал", $"{mine.Rssi} dBm", R.Signal(mine.Rssi), $"качество {c.Quality} %") : new RMetric("Качество", $"{c.Quality} %"),
+                mine != null ? new RMetric("Канал", $"{mine.Channel}", Note: $"{mine.WidthMhz} МГц") : null,
+                new RMetric("Скорость", $"{c.RxMbps} / {c.TxMbps} Мбит/с", Note: "приём / передача"),
+                new RMetric("Стандарт", c.Phy), new RMetric("Защита", c.Auth),
+            }.OfType<RMetric>());
+        }
+        if (s.Networks.Count > 0)
+        {
+            r.Heading("Сети вокруг", $"Найдено: {s.Networks.Count}");
+            var chans = s.Networks.Select(n => n.Channel).Distinct().Order().ToList();
+            r.Chart(new RChart("Сетей на канале", "шт.", [new RSeries("", chans.Select(ch => (double?)s.Networks.Count(n => n.Channel == ch)).ToList())])
+                { XLabels = chans.Select(ch => $"{ch}").ToList(), Bars = true });
+            r.Table(["Сеть", "BSSID", ">Сигнал", ">Канал", ">Ширина", "Стандарт", "Защита"], s.Networks.OrderByDescending(n => n.Rssi).Select(n => new[]
+            {
+                R.C((n.Ssid.Length > 0 ? n.Ssid : "(скрытая)") + (n.Mine ? " ●" : ""), n.Mine ? RTone.Accent : RTone.Plain), R.C(n.Bssid, mono: true),
+                R.C($"{n.Rssi} dBm", R.Signal(n.Rssi)), R.C($"{n.Channel}"), R.C($"{n.WidthMhz} МГц"), R.C(n.Phy), R.C(n.Security),
+            }));
+        }
+        return r;
     }
 }
 
@@ -455,19 +473,26 @@ public sealed class LanTool : ToolView
         if (TopLevel.GetTopLevel(this) is Window owner) w.ShowDialog(owner); else w.Show();
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_hosts.Count == 0) return "";
-        var sb = new StringBuilder($"Устройства локальной сети {_subnet.Text}\n{_status.Text}\n\n");
-        foreach (var h in _hosts)
+        if (_hosts.Count == 0) return null;
+        var r = new RichReport($"Подсеть {_subnet.Text}");
+        var newCount = _hosts.Count(h => _newKeys.Contains(h.Key));
+        r.Metrics(new RMetric("Устройств", $"{_hosts.Count}"), new RMetric("Новых", $"{newCount}", newCount > 0 ? RTone.Warn : RTone.Muted),
+            new RMetric("Известно за всё время", $"{_history.Count}"));
+        r.Text(_status.Text);
+        var vendors = _hosts.GroupBy(h => Oui.Describe(h.Mac) is { Length: > 0 } v ? v : "Неизвестно").Select(g => (g.Key, g.Count()))
+            .OrderByDescending(x => x.Item2).Take(10).ToList();
+        if (vendors.Count > 1)
+            r.Chart(new RChart("Производители", "шт.", [new RSeries("", vendors.Select(v => (double?)v.Item2).ToList())])
+                { XLabels = vendors.Select(v => v.Key.Length > 14 ? v.Key[..14] : v.Key).ToList(), Bars = true });
+        r.Table(["IP", "Имя", "MAC", "Производитель", ">Отклик", "Отметка"], _hosts.Select(h => new[]
         {
-            sb.Append(h.Ip.PadRight(16));
-            sb.Append(string.Join("  ", new[] { h.Tag, h.Name, h.Mac, Oui.Describe(h.Mac) }.Where(x => !string.IsNullOrEmpty(x))));
-            if (_newKeys.Contains(h.Key)) sb.Append("  [НОВОЕ]");
-            sb.Append('\n');
-        }
-        if (_history.Count > 0) sb.Append($"\nИстория: известно устройств {_history.Count}\n");
-        return sb.ToString();
+            R.C(h.Ip, mono: true), R.C(string.Join("\n", new[] { h.Tag, h.Name }.Where(x => !string.IsNullOrEmpty(x)))), R.C(h.Mac ?? "—", mono: true),
+            R.C(Oui.Describe(h.Mac) ?? ""), R.C(R.Ms(h.Ms), R.Latency(h.Ms)),
+            R.C(_newKeys.Contains(h.Key) ? "новое" : "", _newKeys.Contains(h.Key) ? RTone.Warn : RTone.Plain),
+        }));
+        return r;
     }
 }
 
@@ -797,12 +822,24 @@ public sealed class DiscoveryTool : ToolView
         }));
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_items.Count == 0) return "";
-        var sb = new StringBuilder($"Сервисы в локальной сети\n{_status.Text}\n\n");
-        foreach (var i in _items)
-            sb.Append($"{i.Name,-36} {(i.Source == "UPnP" ? "UPnP" : ServiceTypes.Title(i.Type)),-26} {i.Ip,-16} {(i.Port > 0 ? i.Port.ToString() : ""),-6} {i.Details}\n");
-        return sb.ToString();
+        if (_items.Count == 0) return null;
+        var r = new RichReport("Bonjour и UPnP");
+        var groups = _items.GroupBy(i => i.Ip.Length > 0 ? i.Ip : i.Host).ToList();
+        r.Metrics(new RMetric("Устройств", $"{groups.Count}"), new RMetric("Сервисов", $"{_items.Count}"));
+        r.Text(_status.Text);
+        var rows = new List<RCell[]>();
+        foreach (var g in groups)
+        {
+            var host = g.FirstOrDefault(i => i.Host.Length > 0)?.Host ?? "";
+            var k = 0;
+            foreach (var s in g.OrderBy(i => i.Type))
+                rows.Add([R.C(k++ == 0 ? g.Key + (host.Length == 0 || host == g.Key ? "" : "\n" + host) : "", mono: true),
+                    R.C(s.Source == "UPnP" ? "UPnP" : ServiceTypes.Title(s.Type), RTone.Accent), R.C(s.Name), R.C(s.Port > 0 ? $"{s.Port}" : "—"),
+                    R.C(s.Source, RTone.Muted), R.C(s.Details)]);
+        }
+        r.Table(["Устройство", "Сервис", "Имя", ">Порт", "Источник", "Подробности"], rows);
+        return r;
     }
 }

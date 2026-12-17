@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -224,20 +235,26 @@ class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
         prefs.setObjects("certs.notified", done.map { (k, v) -> org.json.JSONObject().put("id", k).put("t", v) })
     }
 
-    fun report(): String {
+    fun report(): Report {
+        if (targets.isEmpty()) return Report.EMPTY
         val f = SimpleDateFormat("d MMM yyyy", Locale("ru"))
-        return buildString {
-            append("Сроки SSL-сертификатов\n\n")
-            sorted.forEach { t ->
-                val r = results[t.id]
-                when {
-                    r == null -> append("${t.label}: не проверен\n")
-                    r.error != null -> append("${t.label}: ошибка — ${r.error}\n")
-                    else -> append("${t.label}: ${r.daysLeft?.let(::daysText) ?: "?"}, до ${r.notAfter?.let(f::format) ?: "?"}, ${r.issuer}" +
-                        (if (r.trusted) "" else " — НЕ ДОВЕРЕН: ${r.trustError}") + (if (r.tls.isNotEmpty()) ", ${r.tls}" else "") + "\n")
+        val r = Report("Сайтов: ${targets.size}")
+        r.metrics(RMetric("Проверено", "${results.size} из ${targets.size}"), RMetric("Истекают за 30 дней", "$expiringSoon", if (expiringSoon > 0) RTone.WARN else RTone.GOOD),
+            RMetric("С ошибками", "$problems", if (problems > 0) RTone.BAD else RTone.GOOD))
+        r.table(listOf("Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие"), sorted.map { t ->
+            val c = results[t.id]
+            when {
+                c == null -> listOf(cell(t.label), cell("не проверен", RTone.MUTED), cell(""), cell(""), cell(""), cell(""))
+                c.error != null -> listOf(cell(t.label), cell("ошибка", RTone.BAD), cell(c.error), cell(""), cell(""), cell(""))
+                else -> {
+                    val d = c.daysLeft
+                    val tone = if (d == null) RTone.MUTED else if (d < 8) RTone.BAD else if (d < 31) RTone.WARN else RTone.GOOD
+                    listOf(cell(t.label, mono = true), cell(d?.let(::daysText) ?: "?", tone), cell(c.notAfter?.let(f::format) ?: "?"), cell(c.issuer), cell(c.tls),
+                        cell(if (c.trusted) "да" else "нет: ${c.trustError ?: ""}", if (c.trusted) RTone.GOOD else RTone.BAD))
                 }
             }
-        }
+        })
+        return r
     }
 
     companion object {

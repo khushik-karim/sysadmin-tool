@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -133,15 +144,20 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
     fun forget(key: String) { history.remove(key); newKeys.remove(key); saveHistory() }
     fun clearHistory() { history.clear(); newKeys.clear(); saveHistory() }
 
-    fun report(): String = buildString {
-        append("Устройства локальной сети $subnet\n$status\n\n")
-        hosts.forEach { h ->
-            append(h.ip.padEnd(16))
-            append(listOfNotNull(h.tag, h.name, h.mac, h.openPorts.takeIf { it.isNotEmpty() }?.joinToString(prefix = "порты ")).joinToString("  "))
-            if (isNew(h)) append("  [НОВОЕ]")
-            append("\n")
-        }
-        if (history.isNotEmpty()) append("\nИстория: известно устройств ${history.size}\n")
+    fun report(): Report {
+        if (hosts.isEmpty()) return Report.EMPTY
+        val r = Report("Подсеть $subnet")
+        val newCount = hosts.count { isNew(it) }
+        r.metrics(RMetric("Устройств", "${hosts.size}"), RMetric("Новых", "$newCount", if (newCount > 0) RTone.WARN else RTone.MUTED),
+            RMetric("Известно за всё время", "${history.size}"))
+        r.text(status)
+        val ms = hosts.map { it.ms }
+        if (ms.count { it != null } > 1) r.chart(RChart("Время отклика", "мс", listOf(RSeries("", ms)), hosts.map { it.ip.substringAfterLast('.') }, bars = hosts.size <= 40))
+        r.table(listOf("IP", "Имя", "MAC", ">Отклик", "Открытые порты", "Отметка"), hosts.map { h ->
+            listOf(cell(h.ip, mono = true), cell(listOfNotNull(h.tag, h.name).joinToString("\n")), cell(h.mac ?: "—", mono = true),
+                cell(msText(h.ms), latencyTone(h.ms)), cell(h.openPorts.joinToString(", ")), cell(if (isNew(h)) "новое" else "", if (isNew(h)) RTone.WARN else RTone.PLAIN))
+        })
+        return r
     }
 
     private val ownIps by lazy { NetInfo.interfaces().flatMap { i -> i.ipv4.map { it.address } }.toSet() }

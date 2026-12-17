@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -350,32 +361,52 @@ class InterferenceState(private val ctx: Context, private val scope: CoroutineSc
 
     private fun restat() { stats = AirWatchStats.compute(samples.toList(), band, pingAvailable, analysis) }
 
-    fun report(): String {
-        if (!connected) return ""
-        val sb = StringBuilder()
-        sb.append("Сеть: ${ssid ?: "скрыто"}, канал $channel ($band, $width МГц)\nСигнал $rssi dBm\n\n")
+    fun report(): Report {
+        if (!connected) return Report.EMPTY
+        val r = Report("Сеть ${ssid ?: "скрыто"} · канал $channel ($band, $width МГц)")
+        fun tone(c: Color) = when (c) { Green -> RTone.GOOD; Red -> RTone.BAD; Orange -> RTone.WARN; else -> RTone.MUTED }
+        val m = mutableListOf(RMetric("Сигнал", "$rssi dBm", signalTone(rssi)))
         analysis?.let { a ->
-            sb.append("Помехи от соседних сетей: ${a.level.first.lowercase()} (оценка ${a.score.fmt(2)})\n")
-            sb.append("На том же канале: ${a.coCount}, с перекрытием: ${a.adjCount}\n")
-            a.recommended?.let { sb.append("Рекомендуемый канал: ${it.first}\n") }
+            m += RMetric("Помехи от соседей", a.level.first, tone(a.level.second), "оценка ${a.score.fmt(2)}")
+            m += RMetric("Соседних сетей", "${a.coCount + a.adjCount}", note = "на канале ${a.coCount}, с перекрытием ${a.adjCount}")
+        }
+        r.metrics(m)
+        analysis?.let { a ->
+            r.heading("Соседние сети, которые мешают")
+            r.notes(listOf(a.recommended?.let { RTone.WARN to "Свободнее канал ${it.first}: оценка помех ${it.second.fmt(2)} против ${a.score.fmt(2)} сейчас." }
+                ?: (RTone.GOOD to "Текущий канал — один из лучших в этом диапазоне.")))
             if (a.interferers.isNotEmpty()) {
-                sb.append("\nСеть                          BSSID              Канал  Ширина  Сигнал   Тип           Влияние\n")
-                for (i in a.interferers) sb.append(
-                    (i.net.ssid + if (i.mine) " (ваша)" else "").padEnd(30) + i.net.bssid.padEnd(19) + "${i.net.channel}".padEnd(7) +
-                        "${i.net.widthMhz}".padEnd(8) + "${i.net.rssi} dBm".padEnd(9) + i.kind.title.padEnd(14) + "${(i.impact * 100).roundToInt()} %\n",
-                )
+                r.chart(RChart("Влияние соседних сетей", "%", listOf(RSeries("", a.interferers.map { (it.impact * 100).roundToInt().toDouble() }, RTone.WARN)),
+                    a.interferers.map { it.net.ssid.ifEmpty { "скрытая" }.take(12) }, bars = true))
+                r.table(listOf("Сеть", "BSSID", ">Канал", ">Ширина", ">Сигнал", "Тип", ">Влияние"), a.interferers.map { i ->
+                    listOf(cell(i.net.ssid.ifEmpty { "(скрытая)" } + if (i.mine) " (ваша)" else "", if (i.mine) RTone.ACCENT else RTone.PLAIN),
+                        cell(i.net.bssid, mono = true), cell("${i.net.channel}"), cell("${i.net.widthMhz} МГц"),
+                        cell("${i.net.rssi} dBm", signalTone(i.net.rssi)), cell(i.kind.title),
+                        cell("${(i.impact * 100).roundToInt()} %", if (i.impact >= 0.5) RTone.BAD else if (i.impact >= 0.2) RTone.WARN else RTone.PLAIN))
+                })
             }
         }
         val s = stats
         if (s.count > 0) {
-            sb.append("\nНаблюдение: ${s.count} с\n")
-            s.lossPct?.let { sb.append("Потери до роутера: ${it.fmt(1)} %\n") }
-            s.median?.let { sb.append("Ping: медиана ${it.fmt(1)} мс, 95-й процентиль ${(s.p95 ?: it).fmt(1)} мс, джиттер ${(s.jitter ?: 0.0).fmt(1)} мс\n") }
-            sb.append("Эпизодов помех: ${s.episodes.size}, ${s.disturbedPct.fmt(0)} % времени\n")
-            for (e in s.episodes) sb.append("  ${AirWatchStats.clock(e.start)}–${AirWatchStats.clock(e.end + 1)}: ${e.kinds}\n")
-            if (s.findings.isNotEmpty()) sb.append("\nВыводы:\n" + s.findings.joinToString("\n") { "• " + it.first } + "\n")
+            r.heading("Наблюдение за эфиром", "${AirWatchStats.clock(s.count)} · каждую секунду")
+            r.metrics(RMetric("Потери", s.lossPct?.let { "${it.fmt(1)} %" } ?: "—", lossTone(s.lossPct ?: 0.0)),
+                RMetric("Ping медиана", msText(s.median), latencyTone(s.median), "95 %: ${msText(s.p95)}"),
+                RMetric("Джиттер", msText(s.jitter), if ((s.jitter ?: 0.0) > 10) RTone.WARN else RTone.PLAIN),
+                RMetric("Эпизодов помех", "${s.episodes.size}", if (s.episodes.isEmpty()) RTone.GOOD else RTone.WARN, "${s.disturbedPct.fmt(0)} % времени"))
+            val bands = s.episodes.map { it.start..it.end }
+            val labels = samples.map { AirWatchStats.clock(it.sec) }
+            r.chart(RChart("Ping до роутера", "мс", listOf(RSeries("Ping", samples.map { it.ping })), labels, bands, samples.filter { it.lost }.map { it.sec }))
+            r.chart(RChart("Сигнал", "dBm", listOf(RSeries("Сигнал", samples.map { it.rssi?.toDouble() }, RTone.GOOD)), labels, bands, zero = false))
+            r.notes(s.findings.map { tone(it.second) to it.first })
+            if (s.episodes.isNotEmpty()) {
+                r.heading("Эпизоды")
+                r.table(listOf("Время", ">Длит.", "Что было", ">Ping до", ">Сигнал до"), s.episodes.map { e ->
+                    listOf(cell("${AirWatchStats.clock(e.start)}–${AirWatchStats.clock(e.end + 1)}", mono = true), cell("${e.duration} с"),
+                        cell(e.kinds, RTone.WARN), cell(e.maxPing?.let { "${it.roundToInt()} мс" } ?: "—"), cell(e.minRssi?.let { "$it dBm" } ?: "—"))
+                })
+            }
         }
-        return sb.toString()
+        return r
     }
 }
 

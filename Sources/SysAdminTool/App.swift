@@ -13,6 +13,7 @@ struct SysAdminToolApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            ReportCommands()
         }
     }
 }

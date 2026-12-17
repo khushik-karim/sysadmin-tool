@@ -278,17 +278,24 @@ final class DiscoveryModel: ObservableObject {
         if running { status = "Найдено сервисов: \(services.count)…" }
     }
 
-    var report: String {
-        var out = "Сервисы в локальной сети (Bonjour и UPnP)\n\(status ?? "")\n\n"
+    var report: Report {
+        guard !services.isEmpty else { return Report() }
+        var r = Report("Bonjour и UPnP")
         let groups = Dictionary(grouping: services) { $0.ip.isEmpty ? $0.host : $0.ip }
+        r.metrics([RMetric("Устройств", "\(groups.count)"), RMetric("Сервисов", "\(services.count)")])
+        if let s = status { r.text(s) }
+        var rows: [[RCell]] = []
         for key in groups.keys.sorted(by: { (IPv4Calc.parse($0) ?? .max) < (IPv4Calc.parse($1) ?? .max) }) {
-            let list = groups[key]!
-            out += "\(key)\(list.first { !$0.host.isEmpty }.map { " (\($0.host))" } ?? "")\n"
-            for s in list.sorted(by: { $0.typeTitle < $1.typeTitle }) {
-                out += "  \(s.typeTitle): \(s.name)\(s.port > 0 ? ", порт \(s.port)" : "")\(s.details.isEmpty ? "" : " — \(s.details)")\n"
+            let list = groups[key]!.sorted { $0.typeTitle < $1.typeTitle }
+            let host = list.first { !$0.host.isEmpty }?.host ?? ""
+            for (i, s) in list.enumerated() {
+                rows.append([RCell(i == 0 ? key + (host.isEmpty || host == key ? "" : "\n\(host)") : "", mono: true),
+                             RCell(s.typeTitle, .accent), RCell(s.name), RCell(s.port > 0 ? "\(s.port)" : "—"),
+                             RCell(s.source.rawValue, .muted), RCell(s.details)])
             }
         }
-        return out
+        r.table(["Устройство", "Сервис", "Имя", ">Порт", "Источник", "Подробности"], rows)
+        return r
     }
 }
 

@@ -217,16 +217,27 @@ final class SpeedTestModel: ObservableObject {
         return v >= 100 ? String(format: "%.0f", v) : String(format: "%.1f", v)
     }
 
-    var report: String {
-        guard download != nil || ping != nil else { return "" }
-        var out = "Тест скорости (Cloudflare, узел \(colo.isEmpty ? "?" : colo))\n"
-        if let d = finishedAt { out += "Время: \(d.formatted(date: .abbreviated, time: .standard))\n" }
-        out += "\nСкачивание: \(Self.fmtSpeed(download)) Мбит/с\n"
-        out += "Отдача: \(Self.fmtSpeed(upload)) Мбит/с\n"
-        out += "Задержка: \(ping.map { $0.fmt() } ?? "—") мс, джиттер \(jitter.map { $0.fmt() } ?? "—") мс\n"
-        out += "Задержка под нагрузкой: \(loadedPing.map { $0.fmt() } ?? "—") мс\n"
-        out += "Передано данных: \(usedMB.fmt(0)) МБ\n"
-        return out
+    var report: Report {
+        guard download != nil || ping != nil else { return Report() }
+        var r = Report("Cloudflare, узел \(colo.isEmpty ? "?" : colo)" + (finishedAt.map { " · \($0.formatted(date: .abbreviated, time: .standard))" } ?? ""))
+        func tone(_ v: Double?) -> RTone { guard let v else { return .muted }; return v >= 50 ? .good : v >= 10 ? .warn : .bad }
+        r.metrics([
+            RMetric("Скачивание", "\(Self.fmtSpeed(download)) Мбит/с", tone(download)),
+            RMetric("Отдача", "\(Self.fmtSpeed(upload)) Мбит/с", tone(upload)),
+            RMetric("Задержка", msText(ping), latencyTone(ping), note: "джиттер \(msText(jitter))"),
+            RMetric("Под нагрузкой", msText(loadedPing), latencyTone(loadedPing)),
+            RMetric("Передано", "\(usedMB.fmt(0)) МБ"),
+        ])
+        let n = max(downSeries.count, upSeries.count)
+        if n > 1 {
+            r.chart(RChart(title: "Скорость во время теста", unit: "Мбит/с",
+                           series: [RSeries(name: "Скачивание", values: downSeries.map { $0 } + Array(repeating: nil, count: n - downSeries.count), tone: .accent),
+                                    RSeries(name: "Отдача", values: upSeries.map { $0 } + Array(repeating: nil, count: n - upSeries.count), tone: .good)]))
+        }
+        if let p = ping, let l = loadedPing, l - p > 100 {
+            r.notes([(.warn, "Под нагрузкой задержка выросла на \(Int(l - p)) мс — признак переполненных буферов (bufferbloat). Помогает SQM/QoS на роутере.")])
+        }
+        return r
     }
 }
 

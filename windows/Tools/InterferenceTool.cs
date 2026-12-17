@@ -516,47 +516,63 @@ public sealed class InterferenceTool : ToolView
         }
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_link == null) return "";
-        var sb = new StringBuilder();
+        if (_link == null) return null;
         var a = Analysis();
         var inv = CultureInfo.InvariantCulture;
-        sb.AppendLine($"Сеть: {(string.IsNullOrEmpty(_link.Ssid) ? "скрыто" : _link.Ssid)}, канал {_link.Channel}" +
-                      (a != null ? $" ({AirMath.BandTitle(a.Band)}, {a.Width} МГц)" : ""));
-        sb.AppendLine($"Сигнал {_link.Rssi} dBm");
-        sb.AppendLine();
+        static RTone T(IBrush c) => c == Ui.Green ? RTone.Good : c == Ui.Red ? RTone.Bad : c == Ui.Orange ? RTone.Warn : RTone.Muted;
+        var r = new RichReport($"Сеть {(string.IsNullOrEmpty(_link.Ssid) ? "скрыто" : _link.Ssid)} · канал {_link.Channel}" +
+                               (a != null ? $" ({AirMath.BandTitle(a.Band)}, {a.Width} МГц)" : ""));
+        var m = new List<RMetric> { new("Сигнал", $"{_link.Rssi} dBm", R.Signal(_link.Rssi)) };
         if (a != null)
         {
-            sb.AppendLine($"Помехи от соседних сетей: {a.Level.Title.ToLowerInvariant()} (оценка {a.Score.ToString("0.00", inv)})");
-            sb.AppendLine($"На том же канале: {a.CoCount}, с перекрытием: {a.AdjCount}");
-            if (a.Recommended is { } r) sb.AppendLine($"Рекомендуемый канал: {r.Channel}");
+            m.Add(new RMetric("Помехи от соседей", a.Level.Title, T(a.Level.Color), $"оценка {a.Score.ToString("0.00", inv)}"));
+            m.Add(new RMetric("Соседних сетей", $"{a.CoCount + a.AdjCount}", Note: $"на канале {a.CoCount}, с перекрытием {a.AdjCount}"));
+        }
+        r.Metrics(m);
+        if (a != null)
+        {
+            r.Heading("Соседние сети, которые мешают");
+            if (a.Recommended is { } rec) r.Note(RTone.Warn, $"Свободнее канал {rec.Channel}: оценка помех {rec.Score.ToString("0.00", inv)} против {a.Score.ToString("0.00", inv)} сейчас.");
+            else r.Note(RTone.Good, "Текущий канал — один из лучших в этом диапазоне.");
             if (a.Interferers.Count > 0)
             {
-                sb.AppendLine();
-                sb.AppendLine("Сеть                          BSSID              Канал  Ширина  Сигнал   Тип           Влияние");
-                foreach (var i in a.Interferers)
-                    sb.Append((i.Net.Ssid + (i.Mine ? " (ваша)" : "")).PadRight(30)).Append(i.Net.Bssid.PadRight(19)).Append($"{i.Net.Channel}".PadRight(7))
-                        .Append($"{i.Net.Width}".PadRight(8)).Append($"{i.Net.Rssi} dBm".PadRight(9)).Append(i.KindTitle.PadRight(14))
-                        .AppendLine($"{Math.Round(i.Impact * 100)} %");
+                r.Chart(new RChart("Влияние соседних сетей", "%", [new RSeries("", a.Interferers.Select(i => (double?)Math.Round(i.Impact * 100)).ToList(), RTone.Warn)])
+                    { XLabels = a.Interferers.Select(i => (i.Net.Ssid.Length > 0 ? i.Net.Ssid : "скрытая") is var s && s.Length > 12 ? s[..12] : s).ToList(), Bars = true });
+                r.Table(["Сеть", "BSSID", ">Канал", ">Ширина", ">Сигнал", "Тип", ">Влияние"], a.Interferers.Select(i => new[]
+                {
+                    R.C((i.Net.Ssid.Length > 0 ? i.Net.Ssid : "(скрытая)") + (i.Mine ? " (ваша)" : ""), i.Mine ? RTone.Accent : RTone.Plain),
+                    R.C(i.Net.Bssid, mono: true), R.C($"{i.Net.Channel}"), R.C($"{i.Net.Width} МГц"), R.C($"{i.Net.Rssi} dBm", R.Signal(i.Net.Rssi)),
+                    R.C(i.KindTitle), R.C($"{Math.Round(i.Impact * 100)} %", i.Impact >= 0.5 ? RTone.Bad : i.Impact >= 0.2 ? RTone.Warn : RTone.Plain),
+                }));
             }
         }
-        var s = _stats;
-        if (s.Count > 0)
+        var st = _stats;
+        if (st.Count > 0)
         {
-            sb.AppendLine();
-            sb.AppendLine($"Наблюдение: {s.Count} с");
-            if (s.LossPct is { } l) sb.AppendLine($"Потери до роутера: {l.ToString("0.0", inv)} %");
-            if (s.Median is { } m) sb.AppendLine($"Ping: медиана {m.ToString("0.0", inv)} мс, 95-й процентиль {(s.P95 ?? m).ToString("0.0", inv)} мс, джиттер {(s.Jitter ?? 0).ToString("0.0", inv)} мс");
-            sb.AppendLine($"Эпизодов помех: {s.Episodes.Count}, {s.DisturbedPct.ToString("0", inv)} % времени");
-            foreach (var e in s.Episodes) sb.AppendLine($"  {AirWatchStats.Clock(e.Start)}–{AirWatchStats.Clock(e.End + 1)}: {e.Kinds}");
-            if (s.Findings.Count > 0)
+            r.Heading("Наблюдение за эфиром", $"{AirWatchStats.Clock(st.Count)} · каждую секунду");
+            r.Metrics(new RMetric("Потери", st.LossPct is { } l ? $"{l.ToString("0.0", inv)} %" : "—", R.Loss(st.LossPct ?? 0)),
+                new RMetric("Ping медиана", R.Ms(st.Median), R.Latency(st.Median), $"95 %: {R.Ms(st.P95)}"),
+                new RMetric("Джиттер", R.Ms(st.Jitter), (st.Jitter ?? 0) > 10 ? RTone.Warn : RTone.Plain),
+                new RMetric("Эпизодов помех", $"{st.Episodes.Count}", st.Episodes.Count == 0 ? RTone.Good : RTone.Warn, $"{st.DisturbedPct.ToString("0", inv)} % времени"));
+            var bands = st.Episodes.Select(e => (e.Start, e.End)).ToList();
+            var labels = _samples.Select(x => AirWatchStats.Clock(x.Sec)).ToList();
+            r.Chart(new RChart("Ping до роутера", "мс", [new RSeries("Ping", _samples.Select(x => x.Ping).ToList())])
+                { XLabels = labels, Bands = bands, Marks = _samples.Where(x => x.Lost).Select(x => x.Sec).ToList() });
+            r.Chart(new RChart("Сигнал", "dBm", [new RSeries("Сигнал", _samples.Select(x => x.Rssi is { } v ? (double?)v : null).ToList(), RTone.Good)])
+                { XLabels = labels, Bands = bands, Zero = false });
+            r.Notes(st.Findings.Select(f => (T(f.Color), f.Text)));
+            if (st.Episodes.Count > 0)
             {
-                sb.AppendLine();
-                sb.AppendLine("Выводы:");
-                foreach (var (t, _) in s.Findings) sb.AppendLine("• " + t);
+                r.Heading("Эпизоды");
+                r.Table(["Время", ">Длит.", "Что было", ">Ping до", ">Сигнал до"], st.Episodes.Select(e => new[]
+                {
+                    R.C($"{AirWatchStats.Clock(e.Start)}–{AirWatchStats.Clock(e.End + 1)}", mono: true), R.C($"{e.Duration} с"), R.C(e.Kinds, RTone.Warn),
+                    R.C(e.MaxPing is { } p ? $"{Math.Round(p)} мс" : "—"), R.C(e.MinRssi is { } s ? $"{s} dBm" : "—"),
+                }));
             }
         }
-        return sb.ToString();
+        return r;
     }
 }

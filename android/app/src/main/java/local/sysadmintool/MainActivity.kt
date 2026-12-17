@@ -76,6 +76,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import local.sysadmintool.core.Report
 import local.sysadmintool.core.ReportExport
 import local.sysadmintool.core.report
 import local.sysadmintool.tools.report
@@ -426,7 +427,7 @@ private fun Sidebar(selected: Tool, open: (Tool) -> Unit) {
 }
 
 /** Текстовый отчёт инструмента для экспорта; null — у инструмента нет отчёта. */
-private fun reportFor(vm: AppViewModel, t: Tool): (() -> String)? = when (t) {
+private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.OVERVIEW -> { { vm.overview.report() } }
     Tool.WIFI -> { { vm.wifi.report() } }
     Tool.HEATMAP -> { { vm.heatmap.report() } }
@@ -450,38 +451,40 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> String)? = when (t) {
     Tool.WOL -> { { vm.wol.report() } }
     Tool.CONVERTERS -> null
 }
-
-/** Кнопка «Экспорт»: поделиться отчётом или сохранить его как TXT / PDF. */
+/** Кнопка «Экспорт»: PDF с графиками (через печать), HTML, текст или «поделиться». */
 @Composable
-private fun ExportAction(title: String, report: () -> String) {
+private fun ExportAction(title: String, report: () -> Report) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf("") }
     val saveTxt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) ReportExport.writeText(ctx, uri, pending)
     }
-    val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if (uri != null) ReportExport.writePdf(ctx, uri, pending)
+    val saveHtml = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+        if (uri != null) ReportExport.writeText(ctx, uri, pending)
     }
-    fun doc(): String? {
-        val body = report()
-        if (body.isBlank()) {
+    fun rep(): Report? {
+        val r = report()
+        if (r.isEmpty) {
             Toast.makeText(ctx, "Отчёт появится после запуска проверки", Toast.LENGTH_SHORT).show()
             return null
         }
-        return ReportExport.document(title, body)
+        return r
     }
     Box {
         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Share, "Экспорт отчёта") }
         DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Поделиться…") }, onClick = {
-                menu = false; doc()?.let { ReportExport.share(ctx, title, it) }
+            DropdownMenuItem(text = { Text("PDF с графиками…") }, onClick = {
+                menu = false; rep()?.let { ReportExport.print(ctx, title, ReportExport.html(ctx, title, it)) }
+            })
+            DropdownMenuItem(text = { Text("Сохранить как HTML…") }, onClick = {
+                menu = false; rep()?.let { pending = ReportExport.html(ctx, title, it); saveHtml.launch(ReportExport.fileName(title, "html")) }
             })
             DropdownMenuItem(text = { Text("Сохранить как текст…") }, onClick = {
-                menu = false; doc()?.let { pending = it; saveTxt.launch(ReportExport.fileName(title, "txt")) }
+                menu = false; rep()?.let { pending = ReportExport.text(title, it); saveTxt.launch(ReportExport.fileName(title, "txt")) }
             })
-            DropdownMenuItem(text = { Text("Сохранить как PDF…") }, onClick = {
-                menu = false; doc()?.let { pending = it; savePdf.launch(ReportExport.fileName(title, "pdf")) }
+            DropdownMenuItem(text = { Text("Поделиться текстом…") }, onClick = {
+                menu = false; rep()?.let { ReportExport.share(ctx, title, ReportExport.text(title, it)) }
             })
         }
     }

@@ -446,35 +446,67 @@ final class InterferenceModel: ObservableObject {
         stats = AirWatchStats.compute(samples, band: current.band, pingAvailable: pingAvailable, neighbors: analysis)
     }
 
-    var report: String {
-        var out = ""
+    var report: Report {
         let c = current
-        guard c.connected else { return "" }
-        out += "Сеть: \(c.ssid ?? "скрыто"), канал \(c.channel) (\(c.band), \(c.width) МГц)\n"
-        out += "Сигнал \(c.rssi) dBm, шум \(c.noise) dBm, SNR \(c.rssi - c.noise) dB\n\n"
+        guard c.connected else { return Report() }
+        var r = Report("Сеть \(c.ssid ?? "скрыто") · канал \(c.channel) (\(c.band), \(c.width) МГц)")
+        func tone(_ col: Color) -> RTone { col == .green ? .good : col == .red ? .bad : col == .orange ? .warn : .muted }
+        var m = [
+            RMetric("Сигнал", "\(c.rssi) dBm", signalTone(c.rssi)),
+            RMetric("Шум", "\(c.noise) dBm"),
+            RMetric("SNR", "\(c.rssi - c.noise) dB", c.rssi - c.noise >= 25 ? .good : c.rssi - c.noise >= 15 ? .warn : .bad),
+        ]
         if let a = analysis {
-            out += "Помехи от соседних сетей: \(a.level.0.lowercased()) (оценка \(a.score.fmt(2)))\n"
-            out += "На том же канале: \(a.coCount), с перекрытием: \(a.adjCount)\n"
-            if let r = a.recommended { out += "Рекомендуемый канал: \(r.channel)\n" }
+            m.append(RMetric("Помехи от соседей", a.level.0, tone(a.level.1), note: "оценка \(a.score.fmt(2))"))
+            m.append(RMetric("Соседних сетей", "\(a.coCount + a.adjCount)", note: "на канале \(a.coCount), с перекрытием \(a.adjCount)"))
+        }
+        r.metrics(m)
+        if let a = analysis {
+            r.heading("Соседние сети, которые мешают")
+            if let rec = a.recommended {
+                r.notes([(.warn, "Свободнее канал \(rec.channel): оценка помех \(rec.score.fmt(2)) против \(a.score.fmt(2)) сейчас.")])
+            } else {
+                r.notes([(.good, "Текущий канал — один из лучших в этом диапазоне.")])
+            }
             if !a.interferers.isEmpty {
-                out += "\nСеть                          BSSID              Канал  Ширина  Сигнал   Тип           Влияние\n"
-                for i in a.interferers {
-                    func pad(_ s: String, _ n: Int) -> String { s.padding(toLength: max(n, s.count), withPad: " ", startingAt: 0) }
-                    out += pad(i.net.ssid + (i.mine ? " (ваша)" : ""), 30) + pad(i.net.bssid, 19) + pad("\(i.net.channel)", 7)
-                        + pad("\(i.net.width)", 8) + pad("\(i.net.rssi) dBm", 9) + pad(i.kind.rawValue, 14) + "\(Int((i.impact * 100).rounded())) %\n"
-                }
+                r.chart(RChart(title: "Влияние соседних сетей", unit: "%",
+                               series: [RSeries(name: "", values: a.interferers.map { ($0.impact * 100).rounded() }, tone: .warn)],
+                               xLabels: a.interferers.map { String(($0.net.ssid.isEmpty ? "скрытая" : $0.net.ssid).prefix(12)) }, bars: true))
+                r.table(["Сеть", "BSSID", ">Канал", ">Ширина", ">Сигнал", "Тип", ">Влияние"], a.interferers.map { i in
+                    [RCell((i.net.ssid.isEmpty ? "(скрытая)" : i.net.ssid) + (i.mine ? " (ваша)" : ""), i.mine ? .accent : .plain),
+                     RCell(i.net.bssid, mono: true), RCell("\(i.net.channel)"), RCell("\(i.net.width) МГц"),
+                     RCell("\(i.net.rssi) dBm", signalTone(i.net.rssi)), RCell(i.kind.rawValue),
+                     RCell("\(Int((i.impact * 100).rounded())) %", i.impact >= 0.5 ? .bad : i.impact >= 0.2 ? .warn : .plain)]
+                })
             }
         }
         let s = stats
         if s.count > 0 {
-            out += "\nНаблюдение: \(s.count) с\n"
-            if let l = s.lossPct { out += "Потери до роутера: \(l.fmt(1)) %\n" }
-            if let m = s.median { out += "Ping: медиана \(m.fmt(1)) мс, 95-й процентиль \((s.p95 ?? m).fmt(1)) мс, джиттер \((s.jitter ?? 0).fmt(1)) мс\n" }
-            out += "Эпизодов помех: \(s.episodes.count), \(s.disturbedPct.fmt(0)) % времени\n"
-            for e in s.episodes { out += "  \(Self.clock(e.start))–\(Self.clock(e.end + 1)): \(e.kinds)\n" }
-            if !s.findings.isEmpty { out += "\nВыводы:\n" + s.findings.map { "• " + $0.1 }.joined(separator: "\n") + "\n" }
+            r.heading("Наблюдение за эфиром", "\(Self.clock(s.count)) · каждую секунду")
+            r.metrics([
+                RMetric("Потери", s.lossPct.map { "\($0.fmt(1)) %" } ?? "—", lossTone(s.lossPct ?? 0)),
+                RMetric("Ping медиана", msText(s.median), latencyTone(s.median), note: "95 %: \(msText(s.p95))"),
+                RMetric("Джиттер", msText(s.jitter), (s.jitter ?? 0) > 10 ? .warn : .plain),
+                RMetric("Эпизодов помех", "\(s.episodes.count)", s.episodes.isEmpty ? .good : .warn, note: "\(s.disturbedPct.fmt(0)) % времени"),
+            ])
+            let bands = s.episodes.map { $0.start...$0.end }
+            let labels = samples.map { Self.clock($0.id) }
+            r.chart(RChart(title: "Ping до роутера", unit: "мс", series: [RSeries(name: "Ping", values: samples.map(\.ping))],
+                           xLabels: labels, bands: bands, marks: samples.filter { $0.lost }.map(\.id)))
+            r.chart(RChart(title: "Сигнал и шум", unit: "dBm",
+                           series: [RSeries(name: "Сигнал", values: samples.map { $0.rssi.map(Double.init) }, tone: .good),
+                                    RSeries(name: "Шум", values: samples.map { $0.noise.map(Double.init) }, tone: .bad)],
+                           xLabels: labels, bands: bands, zero: false))
+            r.notes(s.findings.map { (tone($0.2), $0.1) })
+            if !s.episodes.isEmpty {
+                r.heading("Эпизоды")
+                r.table(["Время", ">Длит.", "Что было", ">Ping до", ">Сигнал до"], s.episodes.map { e in
+                    [RCell("\(Self.clock(e.start))–\(Self.clock(e.end + 1))", mono: true), RCell("\(e.duration) с"), RCell(e.kinds, .warn),
+                     RCell(e.maxPing.map { "\(Int($0)) мс" } ?? "—"), RCell(e.minRssi.map { "\($0) dBm" } ?? "—")]
+                })
+            }
         }
-        return out
+        return r
     }
 
     static func clock(_ sec: Int) -> String { String(format: "%d:%02d", sec / 60, sec % 60) }

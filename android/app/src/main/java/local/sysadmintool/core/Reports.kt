@@ -2,9 +2,10 @@ package local.sysadmintool.core
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Paint
-import android.graphics.Typeface
-import android.graphics.pdf.PdfDocument
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.net.Uri
 import android.widget.Toast
 import local.sysadmintool.tools.DnsState
@@ -22,130 +23,227 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Текстовые отчёты инструментов для экспорта (поделиться, TXT, PDF).
-// Пустая строка — отчёта пока нет.
+// Отчёты инструментов для экспорта: итоги, таблицы, графики и выводы.
+// Пустой отчёт — инструмент ещё не запускали.
 
-private fun ms(v: Double?) = v?.let { "${it.fmt()} мс" } ?: "—"
 
-fun PingState.report(): String {
-    if (samples.isEmpty()) return ""
+fun PingState.report(): Report {
+    if (samples.isEmpty()) return Report.EMPTY
     val v = values
     val loss = (samples.size - received) * 100.0 / samples.size
-    return "Ping $host\nОтправлено ${samples.size}, получено $received, потери ${loss.fmt()}%\n" +
-        "Задержка: мин ${ms(v.minOrNull())}, средн ${ms(v.takeIf { it.isNotEmpty() }?.average())}, макс ${ms(v.maxOrNull())}\n\n$output"
-}
-
-fun TraceState.report(): String {
-    if (hops.isEmpty()) return ""
-    return "Traceroute $host\n$status\n\n" + hops.joinToString("\n") { h ->
-        "${h.ttl.toString().padStart(2)}  ${(h.ip ?: "*").padEnd(16)} ${ms(h.ms).padEnd(10)} ${h.name.orEmpty()}"
-    } + "\n"
-}
-
-fun WhoisState.report() = if (output.isBlank()) "" else "Whois $query\n\n$output"
-
-fun MtrState.report(): String {
-    if (hops.isEmpty()) return ""
-    return "MTR $host\n$status\n\n № Узел                              Потери  Отпр  Посл    Сред    Лучш    Худш\n" +
-        hops.joinToString("\n") { h ->
-            "${h.ttl.toString().padStart(2)} ${(h.name ?: h.ip ?: "???").take(34).padEnd(34)} ${(h.loss.fmt(1) + "%").padStart(6)} ${h.sent.toString().padStart(5)}" +
-                listOf(h.last, h.avg, h.best, h.worst).joinToString("") { (it?.fmt(1) ?: "—").padStart(8) }
-        } + "\n"
-}
-
-fun PortScanState.report(): String {
-    if (total == 0) return ""
-    return "Сканирование портов $host\n$status\n\n" + open.sortedBy { it.port }.joinToString("\n") {
-        "${it.port.toString().padEnd(7)}открыт  ${(it.ms.toString() + " мс").padEnd(9)}${local.sysadmintool.tools.Ports.common[it.port].orEmpty()}"
-    } + "\n"
-}
-
-fun DnsState.report(): String {
-    val r = result
-    if (r == null && compare.isEmpty()) return ""
-    return buildString {
-        append("DNS: $name $type\n")
-        r?.let {
-            append("Сервер ${it.server}, статус ${it.status}, ${it.timeMs} мс\n\n")
-            it.records.forEach { x -> append("${x.name.padEnd(32)} ${x.ttl.toString().padEnd(7)} ${x.type.padEnd(7)} ${x.data}\n") }
+    val avg = v.takeIf { it.isNotEmpty() }?.average()
+    val jitter = if (v.size > 1) v.zipWithNext { a, b -> kotlin.math.abs(b - a) }.average() else null
+    val r = Report("Узел $host")
+    r.metrics(RMetric("Отправлено", "${samples.size}"), RMetric("Получено", "$received"), RMetric("Потери", "${loss.fmt()} %", lossTone(loss)),
+        RMetric("Средняя задержка", msText(avg), latencyTone(avg), "мин ${msText(v.minOrNull())} · макс ${msText(v.maxOrNull())}"),
+        RMetric("Джиттер", msText(jitter), if ((jitter ?: 0.0) > 30) RTone.WARN else RTone.PLAIN))
+    r.chart(RChart("Задержка по запросам", "мс", listOf(RSeries("", samples.toList())), samples.indices.map { "#${it + 1}" },
+        marks = samples.indices.filter { samples[it] == null }, caption = if (samples.any { it == null }) "Красные линии — потерянные пакеты." else null))
+    r.notes(buildList {
+        when {
+            received == 0 -> add(RTone.BAD to "Узел не ответил ни на один запрос.")
+            loss >= 5 -> add(RTone.BAD to "Высокие потери — соединение нестабильно.")
+            loss > 0 -> add(RTone.WARN to "Были единичные потери пакетов.")
+            else -> add(RTone.GOOD to "Все пакеты дошли.")
         }
-        if (compare.isNotEmpty()) {
-            append("\nСравнение резолверов:\n")
-            compare.forEach { c -> append("${c.label.padEnd(18)} ${c.ip.padEnd(16)} ${(c.ms?.let { "$it мс" } ?: "—").padEnd(8)} ${c.answer}\n") }
+        if ((jitter ?: 0.0) > 30) add(RTone.WARN to "Большой разброс задержки — возможны проблемы со звонками и играми.")
+    })
+    r.heading("Вывод команды")
+    r.pre(output)
+    return r
+}
+
+fun TraceState.report(): Report {
+    if (hops.isEmpty()) return Report.EMPTY
+    val r = Report("До $host")
+    val last = hops.lastOrNull()?.ms
+    r.metrics(RMetric("Хопов", "${hops.size}"), RMetric("Задержка до цели", msText(last), latencyTone(last)))
+    r.text(status)
+    r.chart(RChart("Задержка по хопам", "мс", listOf(RSeries("", hops.map { it.ms })), hops.map { "${it.ttl}" }, bars = true))
+    r.table(listOf("№", "Узел", "Имя", ">Задержка"), hops.map { h ->
+        listOf(cell("${h.ttl}"), cell(h.ip ?: "*", if (h.ip == null) RTone.MUTED else RTone.PLAIN, true), cell(h.name.orEmpty()), cell(msText(h.ms), latencyTone(h.ms)))
+    })
+    return r
+}
+
+fun WhoisState.report(): Report {
+    if (output.isBlank()) return Report.EMPTY
+    val r = Report("Запрос: $query")
+    val keys = setOf("domain name", "registrar", "creation date", "registry expiry date", "expiry date", "paid-till",
+        "name server", "nserver", "org", "orgname", "netname", "country", "cidr", "inetnum", "origin")
+    val seen = mutableSetOf<String>()
+    val pairs = output.lines().mapNotNull { line ->
+        val c = line.indexOf(':'); if (c <= 0) return@mapNotNull null
+        val k = line.substring(0, c).trim(); val v = line.substring(c + 1).trim()
+        if (v.isEmpty() || k.lowercase() !in keys || !seen.add(k.lowercase() + v)) null else k to cell(v)
+    }.take(16)
+    if (pairs.isNotEmpty()) { r.heading("Главное"); r.pairs(pairs) }
+    r.heading("Полный ответ")
+    r.pre(output)
+    return r
+}
+
+fun MtrState.report(): Report {
+    if (hops.isEmpty()) return Report.EMPTY
+    val r = Report("До $host")
+    val last = hops.last()
+    val worst = hops.maxByOrNull { it.loss }
+    r.metrics(RMetric("Хопов", "${hops.size}"), RMetric("Задержка до цели", msText(last.avg), latencyTone(last.avg)),
+        RMetric("Потери у цели", "${last.loss.fmt(1)} %", lossTone(last.loss)),
+        RMetric("Худший участок", worst?.let { "${it.loss.fmt(0)} %" } ?: "—", lossTone(worst?.loss ?: 0.0), worst?.let { "хоп ${it.ttl}" }))
+    r.text(status)
+    r.chart(RChart("Задержка по хопам", "мс", listOf(RSeries("Средняя", hops.map { it.avg }), RSeries("Худшая", hops.map { it.worst }, RTone.WARN)),
+        hops.map { "${it.ttl}" }, bars = true))
+    if (hops.any { it.loss > 0 }) r.chart(RChart("Потери по хопам", "%", listOf(RSeries("", hops.map { it.loss }, RTone.BAD)), hops.map { "${it.ttl}" }, bars = true,
+        caption = "Потери только на промежуточном узле при нормальной цели обычно не страшны: роутеры отвечают на ping с низким приоритетом."))
+    fun f(v: Double?) = cell(v?.fmt(1) ?: "—")
+    r.table(listOf("№", "Узел", ">Потери", ">Отпр", ">Посл", ">Сред", ">Лучш", ">Худш", ">Ст.откл"), hops.map { h ->
+        listOf(cell("${h.ttl}"), cell((h.ip ?: "???") + (h.name?.let { "\n$it" } ?: ""), if (h.ip == null) RTone.MUTED else RTone.PLAIN, true),
+            cell("${h.loss.fmt(1)} %", if (h.loss > 0) lossTone(h.loss) else RTone.PLAIN), cell("${h.sent}"), f(h.last),
+            cell(h.avg?.fmt(1) ?: "—", latencyTone(h.avg)), f(h.best), f(h.worst), f(h.stdev))
+    })
+    return r
+}
+
+fun PortScanState.report(): Report {
+    if (total == 0) return Report.EMPTY
+    val r = Report("Узел $host")
+    r.metrics(RMetric("Проверено", "$done из $total"), RMetric("Открыто", "${open.size}", if (open.isNotEmpty()) RTone.ACCENT else RTone.MUTED))
+    r.text(status)
+    r.table(listOf("Порт", "Состояние", ">Отклик", "Служба"), open.sortedBy { it.port }.map {
+        listOf(cell("${it.port}", mono = true), cell("открыт", RTone.GOOD), cell("${it.ms} мс"), cell(local.sysadmintool.tools.Ports.common[it.port].orEmpty()))
+    })
+    return r
+}
+
+fun DnsState.report(): Report {
+    val res = result
+    if (res == null && compare.isEmpty()) return Report.EMPTY
+    val r = Report("$name · $type")
+    res?.let {
+        r.metrics(RMetric("Статус", it.status, if (it.status == "NOERROR") RTone.GOOD else RTone.BAD), RMetric("Время ответа", "${it.timeMs} мс", latencyTone(it.timeMs.toDouble())),
+            RMetric("Записей", "${it.records.size}"), RMetric("Сервер", it.server))
+        if (it.records.isNotEmpty()) {
+            r.heading("Записи")
+            r.table(listOf("Имя", ">TTL", "Тип", "Значение"), it.records.map { x -> listOf(cell(x.name, mono = true), cell("${x.ttl}"), cell(x.type, RTone.ACCENT), cell(x.data, mono = true)) })
         }
     }
+    if (compare.isNotEmpty()) {
+        r.heading("Сравнение резолверов")
+        r.chart(RChart("Время ответа", "мс", listOf(RSeries("", compare.map { it.ms?.toDouble() })), compare.map { it.label }, bars = true))
+        r.table(listOf("Резолвер", "Адрес", ">Время", "Ответ"), compare.map { c ->
+            listOf(cell(c.label), cell(c.ip, mono = true), cell(c.ms?.let { "$it мс" } ?: "—", latencyTone(c.ms?.toDouble())), cell(c.answer, mono = true))
+        })
+    }
+    return r
 }
 
-fun HttpState.report(): String {
-    val r = result ?: return error?.let { "HTTP $method $url\n\nОшибка: $it\n" } ?: ""
+fun HttpState.report(): Report {
+    val res = result
+    if (res == null) {
+        val e = error ?: return Report.EMPTY
+        return Report("$method $url").apply { notes(listOf(RTone.BAD to "Ошибка: $e")) }
+    }
     val f = SimpleDateFormat("d MMM yyyy", Locale("ru"))
-    return buildString {
-        append("HTTP $method $url\n\nОтвет: ${r.code} ${r.message}\nИтоговый URL: ${r.finalUrl}\n")
-        r.ip?.let { append("Адрес сервера: $it\n") }
-        r.tlsVersion?.let { append("TLS: $it${r.cipher?.let { c -> ", $c" } ?: ""}\n") }
-        append("Размер: ${r.bytes} байт\n")
-        if (r.redirects.isNotEmpty()) append("\nПеренаправления:\n" + r.redirects.joinToString("\n") { "  → $it" } + "\n")
-        append("\nТайминги: DNS ${ms(r.dnsMs)}, соединение ${ms(r.connectMs)}, TLS ${ms(r.tlsMs)}, первый байт ${ms(r.ttfbMs)}, всего ${ms(r.totalMs)}\n")
-        if (r.certs.isNotEmpty()) {
-            append("\nСертификаты:\n")
-            r.certs.forEach { c -> append("  ${c.subject} — выдан ${c.issuer}, до ${f.format(c.notAfter)}\n") }
-        }
-        if (r.headers.isNotEmpty()) append("\nЗаголовки:\n" + r.headers.joinToString("\n") { "  ${it.first}: ${it.second}" } + "\n")
+    val r = Report("$method $url")
+    r.metrics(listOfNotNull(
+        RMetric("Ответ", "${res.code} ${res.message}", if (res.code < 300) RTone.GOOD else if (res.code < 400) RTone.ACCENT else RTone.BAD),
+        RMetric("Время", "${res.totalMs.fmt(0)} мс", if (res.totalMs < 500) RTone.GOOD else if (res.totalMs < 1500) RTone.WARN else RTone.BAD),
+        RMetric("Размер", "${res.bytes} байт"),
+        res.tlsVersion?.let { RMetric("TLS", it, note = res.cipher) },
+    ))
+    r.pairs(listOfNotNull("Итоговый URL" to cell(res.finalUrl, mono = true), res.ip?.let { "Адрес сервера" to cell(it, mono = true) }))
+    val t = listOfNotNull("DNS" to res.dnsMs, "Соединение" to res.connectMs, res.tlsMs?.let { "TLS" to it }, "Первый байт" to res.ttfbMs, "Всего" to res.totalMs)
+    r.heading("Тайминги")
+    r.chart(RChart("Этапы запроса", "мс", listOf(RSeries("", t.map { it.second })), t.map { it.first }, bars = true))
+    r.table(listOf("Этап", ">Время"), t.map { listOf(cell(it.first), cell(msText(it.second))) })
+    if (res.redirects.isNotEmpty()) {
+        r.heading("Перенаправления")
+        r.table(listOf("№", "Адрес"), res.redirects.mapIndexed { i, u -> listOf(cell("${i + 1}"), cell(u, mono = true)) })
     }
+    if (res.certs.isNotEmpty()) {
+        r.heading("Цепочка сертификатов")
+        r.table(listOf("Кому выдан", "Кем выдан", "Действует до", ">Осталось"), res.certs.map { c ->
+            val d = ((c.notAfter.time - System.currentTimeMillis()) / 86_400_000L).toInt()
+            listOf(cell(c.subject), cell(c.issuer), cell(f.format(c.notAfter)), cell("$d дн.", if (d < 0) RTone.BAD else if (d < 14) RTone.WARN else RTone.GOOD))
+        })
+    }
+    if (res.headers.isNotEmpty()) {
+        r.heading("Заголовки ответа")
+        r.table(listOf("Заголовок", "Значение"), res.headers.map { listOf(cell(it.first, RTone.ACCENT, true), cell(it.second, mono = true)) })
+    }
+    return r
 }
 
-fun MailState.report(): String {
-    if (checks.isEmpty()) return ""
-    return buildString {
-        append("Проверка почты: $domain\n$status\n")
-        checks.groupBy { it.section }.forEach { (sec, list) ->
-            append("\n${sec.title}\n")
-            list.forEach { c ->
-                append("  [${c.level.word}] ${c.title}\n")
-                if (c.detail.isNotEmpty()) append("      ${c.detail.replace("\n", "\n      ")}\n")
-            }
-        }
+fun MailState.report(): Report {
+    if (checks.isEmpty()) return Report.EMPTY
+    val r = Report("Домен $domain")
+    fun tone(l: local.sysadmintool.tools.Level) = when (l) {
+        local.sysadmintool.tools.Level.OK -> RTone.GOOD; local.sysadmintool.tools.Level.INFO -> RTone.ACCENT
+        local.sysadmintool.tools.Level.WARN -> RTone.WARN; local.sysadmintool.tools.Level.FAIL -> RTone.BAD
     }
+    val fails = checks.count { it.level == local.sysadmintool.tools.Level.FAIL }
+    val warns = checks.count { it.level == local.sysadmintool.tools.Level.WARN }
+    r.metrics(RMetric("Проверок", "${checks.size}"), RMetric("В порядке", "${checks.count { it.level == local.sysadmintool.tools.Level.OK }}", RTone.GOOD),
+        RMetric("Предупреждений", "$warns", if (warns > 0) RTone.WARN else RTone.MUTED), RMetric("Ошибок", "$fails", if (fails > 0) RTone.BAD else RTone.MUTED))
+    r.text(status)
+    checks.groupBy { it.section }.forEach { (sec, list) ->
+        r.heading(sec.title, sec.hint)
+        r.notes(list.map { tone(it.level) to (it.title + if (it.detail.isNotEmpty()) "\n" + it.detail else "") })
+    }
+    return r
 }
 
-fun OverviewState.report(): String {
-    val a = active ?: return ""
-    return buildString {
-        append("Обзор сети\n\nПодключение: ${a.transport}${a.iface?.let { " ($it)" } ?: ""}\n")
-        a.ipv4?.let { append("IPv4: ${it.address}/${it.prefix}\n") }
-        append("Шлюз: ${a.gateway ?: "—"}\nDNS: ${a.dns.joinToString().ifEmpty { "—" }}\n")
-        a.domains?.let { append("Домены поиска: $it\n") }
-        append("Внешний IPv4: $public4\nВнешний IPv6: $public6\n\nИнтерфейсы:\n")
-        ifaces.forEach { i ->
-            append("  ${i.name}: ${if (i.isUp) "включён" else "выключен"}${i.mac?.let { ", MAC $it" } ?: ""}\n")
-            i.ipv4.forEach { append("    IPv4 ${it.address}/${it.prefix}\n") }
-            i.ipv6.forEach { append("    IPv6 $it\n") }
-        }
-    }
+fun OverviewState.report(): Report {
+    val a = active ?: return Report.EMPTY
+    val r = Report("${a.transport}${a.iface?.let { " ($it)" } ?: ""}")
+    r.metrics(RMetric("IPv4", a.ipv4?.let { "${it.address}/${it.prefix}" } ?: "—", RTone.ACCENT), RMetric("Шлюз", a.gateway ?: "—"),
+        RMetric("Внешний IPv4", public4), RMetric("Внешний IPv6", public6))
+    r.pairs(listOfNotNull("DNS-серверы" to cell(a.dns.joinToString().ifEmpty { "—" }, mono = true), a.domains?.let { "Домены поиска" to cell(it) }))
+    r.heading("Интерфейсы")
+    r.table(listOf("Интерфейс", "Состояние", "MAC", "IPv4", "IPv6"), ifaces.map { i ->
+        listOf(cell(i.name), cell(if (i.isUp) "включён" else "выключен", if (i.isUp) RTone.GOOD else RTone.MUTED), cell(i.mac ?: "—", mono = true),
+            cell(i.ipv4.joinToString("\n") { "${it.address}/${it.prefix}" }, mono = true), cell(i.ipv6.joinToString("\n"), mono = true))
+    })
+    return r
 }
 
-fun WifiState.report(): String {
-    if (!connected && networks.isEmpty()) return ""
-    return buildString {
-        append("Wi-Fi\n\n")
-        if (connected) append("Подключение: ${ssid ?: "(имя скрыто)"}, $rssi дБм, $freq МГц, $linkSpeed Мбит/с\n")
-        if (networks.isNotEmpty()) {
-            append("\nСети вокруг (${networks.size}):\n")
-            networks.sortedByDescending { it.rssi }.forEach { n ->
-                append("  ${n.ssid.ifEmpty { "(скрытая)" }.take(26).padEnd(26)} ${"${n.rssi} дБм".padEnd(9)} ${"кан. ${n.channel}".padEnd(9)} ${n.band.padEnd(8)} ${"${n.widthMhz} МГц".padEnd(8)} ${n.security}\n")
-            }
-        }
+fun WifiState.report(): Report {
+    if (!connected && networks.isEmpty()) return Report.EMPTY
+    val r = Report(if (connected) "Сеть ${ssid ?: "(имя скрыто)"}" else "")
+    if (connected) r.metrics(RMetric("Сигнал", "$rssi dBm", signalTone(rssi)), RMetric("Частота", "$freq МГц", note = "канал ${local.sysadmintool.tools.WifiUtil.channel(freq)}"),
+        RMetric("Скорость", "$linkSpeed Мбит/с"))
+    if (history.size > 1) r.chart(RChart("Сигнал", "dBm", listOf(RSeries("", history.map { it.toDouble() }, RTone.GOOD)), zero = false))
+    if (networks.isNotEmpty()) {
+        r.heading("Сети вокруг", "Найдено: ${networks.size}")
+        val chans = networks.map { it.channel }.distinct().sorted()
+        r.chart(RChart("Сетей на канале", "шт.", listOf(RSeries("", chans.map { ch -> networks.count { it.channel == ch }.toDouble() })), chans.map { "$it" }, bars = true))
+        r.table(listOf("Сеть", "BSSID", ">Сигнал", ">Канал", "Диапазон", ">Ширина", "Защита"), networks.sortedByDescending { it.rssi }.map { n ->
+            val mine = bssid != null && n.bssid.equals(bssid, true)
+            listOf(cell(n.ssid.ifEmpty { "(скрытая)" } + if (mine) " ●" else "", if (mine) RTone.ACCENT else RTone.PLAIN), cell(n.bssid, mono = true),
+                cell("${n.rssi} dBm", signalTone(n.rssi)), cell("${n.channel}"), cell(n.band), cell("${n.widthMhz} МГц"), cell(n.security))
+        })
     }
+    return r
 }
 
-fun WolState.report(): String = if (devices.isEmpty()) "" else
-    "Wake-on-LAN: сохранённые устройства\n\n" + devices.joinToString("\n") { "${it.name.padEnd(24)} ${it.mac.padEnd(18)} ${it.target}:${it.port}" } + "\n"
+fun WolState.report(): Report {
+    if (devices.isEmpty()) return Report.EMPTY
+    val r = Report("Сохранённые устройства")
+    r.table(listOf("Имя", "MAC", "Адрес", ">Порт"), devices.map { listOf(cell(it.name), cell(it.mac, mono = true), cell(it.target, mono = true), cell("${it.port}")) })
+    return r
+}
 
 object ReportExport {
-    fun document(title: String, body: String): String {
-        val d = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("ru")).format(Date())
-        return "SysAdmin Tool — $title\n$d\n${"─".repeat(48)}\n\n${body.trim()}\n"
-    }
+    private val dateFormat get() = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("ru"))
+
+    fun version(ctx: Context): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+    } catch (e: Exception) { "" }
+
+    fun text(title: String, r: Report) = ReportText.render(title, dateFormat.format(Date()), r)
+
+    fun html(ctx: Context, title: String, r: Report) = ReportHtml.render(title, dateFormat.format(Date()), version(ctx), r)
 
     fun fileName(title: String, ext: String): String {
         val d = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
@@ -163,21 +261,22 @@ object ReportExport {
         ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
     }
 
-    /** PDF A4: моноширинный текст 8 pt с переносом длинных строк и разбивкой на страницы. */
-    fun writePdf(ctx: Context, uri: Uri, text: String) = write(ctx) {
-        val doc = PdfDocument()
-        val paint = Paint().apply { typeface = Typeface.MONOSPACE; textSize = 8f; isAntiAlias = true; color = android.graphics.Color.BLACK }
-        val w = 595; val h = 842; val margin = 36f; val lineH = 10.5f
-        val maxChars = ((w - 2 * margin) / paint.measureText("M")).toInt()
-        val lines = text.lines().flatMap { l -> if (l.isEmpty()) listOf("") else l.chunked(maxChars) }
-        val perPage = ((h - 2 * margin) / lineH).toInt()
-        lines.chunked(perPage).forEachIndexed { n, chunk ->
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(w, h, n + 1).create())
-            chunk.forEachIndexed { i, l -> page.canvas.drawText(l, margin, margin + (i + 1) * lineH, paint) }
-            doc.finishPage(page)
+    private var printing: WebView? = null
+
+    /** PDF через системную печать: в окне печати есть «Сохранить как PDF» и предпросмотр страниц. */
+    fun print(ctx: Context, title: String, html: String) {
+        val web = WebView(ctx)
+        printing = web
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                val pm = ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val name = fileName(title, "pdf").removeSuffix(".pdf")
+                pm.print(name, view.createPrintDocumentAdapter(name),
+                    PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build())
+                printing = null
+            }
         }
-        ctx.contentResolver.openOutputStream(uri)?.use { doc.writeTo(it) }
-        doc.close()
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
     }
 
     private fun write(ctx: Context, block: () -> Unit) {

@@ -1,5 +1,9 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -176,22 +180,21 @@ private fun V6View(b: ByteArray, prefix: Int) {
     }
 }
 
-fun IpCalcState.report(): String = when (val p = parse(input)) {
+fun IpCalcState.report(): Report = when (val p = parse(input)) {
     is Parsed.V4 -> {
         val r = p.r
-        buildString {
-            append("IP калькулятор: $input\n\n")
-            append("Адрес:      ${IPv4.str(r.address)}\n")
-            append("Сеть:       ${IPv4.str(r.network)}/${r.prefix}\n")
-            append("Маска:      ${IPv4.str(r.mask)}\n")
-            append("Wildcard:   ${IPv4.str(r.wildcard)}\n")
-            append("Broadcast:  ${if (r.prefix >= 31) "—" else IPv4.str(r.broadcast)}\n")
-            append("Диапазон:   ${IPv4.str(r.firstHost)} – ${IPv4.str(r.lastHost)}\n")
-            append("Хостов:     ${r.hosts}\n")
-            append("Тип:        ${IPv4.kind(r.address)}\n")
-            append("PTR-зона:   ${r.reverseZone}\n")
+        Report(input).apply {
+            metrics(RMetric("Сеть", "${IPv4.str(r.network)}/${r.prefix}", RTone.ACCENT), RMetric("Хостов", "${r.hosts}"), RMetric("Тип", IPv4.kind(r.address)))
+            pairs(listOf(
+                "Адрес" to cell(IPv4.str(r.address), mono = true),
+                "Маска" to cell("${IPv4.str(r.mask)} (/${r.prefix})", mono = true),
+                "Wildcard" to cell(IPv4.str(r.wildcard), mono = true),
+                "Broadcast" to cell(if (r.prefix >= 31) "—" else IPv4.str(r.broadcast), mono = true),
+                "Диапазон узлов" to cell("${IPv4.str(r.firstHost)} – ${IPv4.str(r.lastHost)}", mono = true),
+                "PTR-зона" to cell(r.reverseZone, mono = true),
+            ))
         }
     }
-    is Parsed.V6 -> "IP калькулятор: $input\n\nАдрес: ${IPv6.compressed(p.addr)}/${p.prefix}\n"
-    else -> ""
+    is Parsed.V6 -> Report(input).apply { pairs(listOf("Адрес" to cell("${IPv6.compressed(p.addr)}/${p.prefix}", mono = true))) }
+    else -> Report.EMPTY
 }

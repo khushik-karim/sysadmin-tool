@@ -369,23 +369,23 @@ public sealed class MailTool : ToolView
         return o;
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_checks.Count == 0) return "";
-        var sb = new StringBuilder($"Проверка почты домена {_host}\n{_status.Text}\n");
-        foreach (var (s, title, _) in Sections)
+        if (_checks.Count == 0) return null;
+        var r = new RichReport($"Домен {_host}");
+        static RTone T(Level l) => l switch { Level.Ok => RTone.Good, Level.Info => RTone.Accent, Level.Warn => RTone.Warn, _ => RTone.Bad };
+        int fails = _checks.Count(c => c.L == Level.Fail), warns = _checks.Count(c => c.L == Level.Warn);
+        r.Metrics(new RMetric("Проверок", $"{_checks.Count}"), new RMetric("В порядке", $"{_checks.Count(c => c.L == Level.Ok)}", RTone.Good),
+            new RMetric("Предупреждений", $"{warns}", warns > 0 ? RTone.Warn : RTone.Muted), new RMetric("Ошибок", $"{fails}", fails > 0 ? RTone.Bad : RTone.Muted));
+        r.Text(_status.Text);
+        foreach (var (s, title, hint) in Sections)
         {
             var items = _checks.Where(c => c.S == s).ToList();
             if (items.Count == 0) continue;
-            sb.Append($"\n{title}: {Word(LevelOf(s)!.Value)}\n");
-            foreach (var c in items)
-            {
-                var mark = c.L switch { Level.Ok => "[OK]", Level.Info => "[i]", Level.Warn => "[!]", _ => "[X]" };
-                sb.Append($"  {mark} {c.Title}\n");
-                foreach (var line in c.Detail.Split('\n').Where(l => l.Length > 0)) sb.Append($"      {line}\n");
-            }
+            r.Heading(title, hint);
+            r.Notes(items.Select(c => (T(c.L), c.Title + (c.Detail.Length > 0 ? "\n" + c.Detail.Trim() : ""))));
         }
-        return sb.ToString();
+        return r;
     }
 }
 
@@ -580,16 +580,26 @@ public sealed class DnsblTool : ToolView
         }
     }
 
-    public override string? Report()
+    public override RichReport? Rich()
     {
-        if (_targets.Count == 0) return "";
-        var sb = new StringBuilder($"Проверка по спам-спискам (DNSBL): {_query}\n{_status.Text}\n");
+        if (_targets.Count == 0) return null;
+        var r = new RichReport($"Проверка: {_query}");
+        var listed = _targets.Sum(t => t.Listed);
+        r.Metrics(new RMetric("Адресов проверено", $"{_targets.Count}"), new RMetric("Попаданий в списки", $"{listed}", listed > 0 ? RTone.Bad : RTone.Good));
+        if (!string.IsNullOrWhiteSpace(_status.Text)) r.Note(listed > 0 ? RTone.Bad : RTone.Good, _status.Text);
         foreach (var t in _targets)
         {
-            sb.Append($"\n{t.Value} — {t.Origin}: {(t.Listed > 0 ? $"в {t.Listed} списках" : "чисто")}\n");
-            foreach (var r in t.Results)
-                sb.Append($"  [{Mark(r.St)}] {r.List.Name} ({r.List.Z}): {r.Detail}{(r.Reason.Length > 0 ? " — " + r.Reason : "")}\n");
+            r.Heading($"{t.Value} — {t.Origin}", t.Listed > 0 ? $"В списках: {t.Listed}" : "Ни в одном списке");
+            r.Table(["Список", "Зона", "Результат", "Подробности"], t.Results.Select(x =>
+            {
+                var (word, tone) = x.St switch
+                {
+                    State.Listed => ("в списке", RTone.Bad), State.Clean => ("чисто", RTone.Good), State.Info => ("инфо", RTone.Accent),
+                    State.Refused => ("отказ", RTone.Warn), _ => ("ошибка", RTone.Warn),
+                };
+                return new[] { R.C(x.List.Name), R.C(x.List.Z, RTone.Muted, true), R.C(word, tone), R.C(x.Detail + (x.Reason.Length > 0 ? " — " + x.Reason : "")) };
+            }));
         }
-        return sb.ToString();
+        return r;
     }
 }

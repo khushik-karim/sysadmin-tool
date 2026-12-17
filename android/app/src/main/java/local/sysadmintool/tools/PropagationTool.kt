@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -126,15 +137,27 @@ class PropagationState(private val scope: CoroutineScope) {
 
     fun stop() { job?.cancel(); running = false }
 
-    fun report(): String = buildString {
-        append("Распространение DNS: $name $type\n$status\n\n")
-        groups.forEachIndexed { i, (k, c) -> append("Вариант ${i + 1} ($c серв.): ${k.replace("\n", ", ")}\n") }
-        append("\n")
-        rows.forEach { r ->
-            val v = groupIndex(r)?.let { "вар. ${it + 1}" } ?: r.status
-            append("${r.resolver.name} (${r.resolver.ip}, ${r.resolver.country}): $v${r.ttl?.let { ", TTL $it" } ?: ""}${r.ms?.let { ", $it мс" } ?: ""}\n")
-            r.answers.forEach { append("    $it\n") }
+    fun report(): Report {
+        if (rows.isEmpty()) return Report.EMPTY
+        val r = Report("$name · $type")
+        val done = rows.filter { it.done }
+        val agree = groups.firstOrNull()?.second ?: 0
+        r.metrics(RMetric("Серверов", "${rows.size}"), RMetric("Ответили", "${done.count { it.ok }}"),
+            RMetric("Вариантов ответа", "${groups.size}", if (groups.size > 1) RTone.WARN else RTone.GOOD),
+            RMetric("С большинством", "$agree из ${done.size}", if (agree == done.size) RTone.GOOD else RTone.WARN))
+        r.text(status)
+        if (groups.isNotEmpty()) {
+            r.heading("Варианты ответа")
+            r.table(listOf("Вариант", ">Серверов", "Ответ"), groups.mapIndexed { i, (k, c) -> listOf(cell("${i + 1}", if (i == 0) RTone.GOOD else RTone.WARN), cell("$c"), cell(k, mono = true)) })
         }
+        r.heading("По серверам")
+        r.table(listOf("Сервер", "Адрес", "Страна", "Ответ", ">TTL", ">Время"), rows.map { x ->
+            val gi = groupIndex(x)
+            listOf(cell(x.resolver.name), cell(x.resolver.ip, mono = true), cell(x.resolver.country),
+                cell(gi?.let { "вариант ${it + 1}" } ?: x.status, if (gi == 0) RTone.GOOD else if (x.ok) RTone.WARN else RTone.BAD),
+                cell(x.ttl?.toString() ?: "—"), cell(x.ms?.let { "$it мс" } ?: "—"))
+        })
+        return r
     }
 }
 

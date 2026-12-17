@@ -200,18 +200,26 @@ final class CertsModel: ObservableObject {
         }
     }
 
-    var report: String {
+    var report: Report {
+        guard !targets.isEmpty else { return Report() }
         let f = DateFormatter()
         f.locale = Locale(identifier: "ru_RU")
         f.dateFormat = "d MMM yyyy"
-        var out = "Сроки SSL-сертификатов\n\n"
-        for t in sorted {
-            guard let r = results[t.id] else { out += "\(t.label): не проверен\n"; continue }
-            if let e = r.error { out += "\(t.label): ошибка — \(e)\n"; continue }
-            out += "\(t.label): \(r.daysLeft.map(Self.daysText) ?? "?"), до \(r.notAfter.map(f.string) ?? "?"), \(r.issuer)"
-                + (r.trusted ? "" : " — НЕ ДОВЕРЕН: \(r.trustError ?? "")") + (r.tls.isEmpty ? "" : ", \(r.tls)") + "\n"
-        }
-        return out
+        var r = Report("Сайтов: \(targets.count)")
+        r.metrics([
+            RMetric("Проверено", "\(results.count) из \(targets.count)"),
+            RMetric("Истекают за 30 дней", "\(expiringSoon)", expiringSoon > 0 ? .warn : .good),
+            RMetric("С ошибками", "\(problems)", problems > 0 ? .bad : .good),
+        ])
+        r.table(["Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие"], sorted.map { t in
+            guard let c = results[t.id] else { return [RCell(t.label), RCell("не проверен", .muted), "", "", "", ""] }
+            if let e = c.error { return [RCell(t.label), RCell("ошибка", .bad), RCell(e), "", "", ""] }
+            let d = c.daysLeft
+            let tone: RTone = d.map { $0 < 8 ? .bad : $0 < 31 ? .warn : .good } ?? .muted
+            return [RCell(t.label, mono: true), RCell(d.map(Self.daysText) ?? "?", tone), RCell(c.notAfter.map(f.string) ?? "?"),
+                    RCell(c.issuer), RCell(c.tls), RCell(c.trusted ? "да" : "нет: \(c.trustError ?? "")", c.trusted ? .good : .bad)]
+        })
+        return r
     }
 }
 

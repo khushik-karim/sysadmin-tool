@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -175,18 +186,23 @@ class DnsblState(private val ctx: Context, private val scope: CoroutineScope) {
 
     fun stop() { job?.cancel(); running = false }
 
-    fun report(): String = buildString {
-        append("Проверка по спам-спискам (DNSBL): $input\n$status\n")
+    fun report(): Report {
+        if (targets.isEmpty()) return Report.EMPTY
+        val r = Report("Проверка: $input")
+        val listed = targets.sumOf { it.listed }
+        r.metrics(RMetric("Адресов проверено", "${targets.size}"), RMetric("Попаданий в списки", "$listed", if (listed > 0) RTone.BAD else RTone.GOOD))
+        if (status.isNotBlank()) r.notes(listOf((if (listed > 0) RTone.BAD else RTone.GOOD) to status))
         targets.forEach { t ->
-            append("\n${t.value} — ${t.origin}: ${if (t.listed > 0) "в ${t.listed} списках" else "чисто"}\n")
-            t.results.forEach { r ->
-                val mark = when (r.state) {
-                    Dnsbl.State.LISTED -> "[В СПИСКЕ]"; Dnsbl.State.CLEAN -> "[чисто]"; Dnsbl.State.INFO -> "[инфо]"
-                    Dnsbl.State.REFUSED -> "[отказ]"; Dnsbl.State.ERROR -> "[ошибка]"
+            r.heading("${t.value} — ${t.origin}", if (t.listed > 0) "В списках: ${t.listed}" else "Ни в одном списке")
+            r.table(listOf("Список", "Зона", "Результат", "Подробности"), t.results.map { x ->
+                val (word, tone) = when (x.state) {
+                    Dnsbl.State.LISTED -> "в списке" to RTone.BAD; Dnsbl.State.CLEAN -> "чисто" to RTone.GOOD
+                    Dnsbl.State.INFO -> "инфо" to RTone.ACCENT; Dnsbl.State.REFUSED -> "отказ" to RTone.WARN; Dnsbl.State.ERROR -> "ошибка" to RTone.WARN
                 }
-                append("  $mark ${r.list.name} (${r.list.zone}): ${r.detail}${if (r.reason.isNotEmpty()) " — ${r.reason}" else ""}\n")
-            }
+                listOf(cell(x.list.name), cell(x.list.zone, RTone.MUTED, true), cell(word, tone), cell(x.detail + if (x.reason.isNotEmpty()) " — ${x.reason}" else ""))
+            })
         }
+        return r
     }
 }
 

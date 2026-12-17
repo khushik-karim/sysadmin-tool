@@ -108,19 +108,32 @@ final class PropagationModel: ObservableObject {
         running = false
     }
 
-    var report: String {
-        var out = "Распространение DNS: \(name) \(type)\n\(status ?? "")\n\n"
-        for (i, g) in groups.enumerated() {
-            out += "Вариант \(i + 1) (\(g.count) серв.): " + g.key.replacingOccurrences(of: "\n", with: ", ") + "\n"
+    var report: Report {
+        guard !rows.isEmpty else { return Report() }
+        var r = Report("\(name) · \(type)")
+        let done = rows.filter(\.done)
+        let agree = groups.first?.count ?? 0
+        r.metrics([
+            RMetric("Серверов", "\(rows.count)"),
+            RMetric("Ответили", "\(done.filter(\.ok).count)"),
+            RMetric("Вариантов ответа", "\(groups.count)", groups.count > 1 ? .warn : .good),
+            RMetric("С большинством", "\(agree) из \(done.count)", agree == done.count ? .good : .warn),
+        ])
+        if let s = status { r.text(s) }
+        if !groups.isEmpty {
+            r.heading("Варианты ответа")
+            r.table(["Вариант", ">Серверов", "Ответ"], groups.enumerated().map { i, g in
+                [RCell("\(i + 1)", i == 0 ? .good : .warn), RCell("\(g.count)"), RCell(g.key, mono: true)]
+            })
         }
-        out += "\n"
-        for r in rows {
-            let v = groupIndex(r).map { "вар. \($0 + 1)" } ?? r.status
-            out += "\(r.resolver.name) (\(r.resolver.ip), \(r.resolver.country)): \(v)"
-                + (r.ttl.map { ", TTL \($0)" } ?? "") + (r.ms.map { ", \($0) мс" } ?? "") + "\n"
-            for a in r.answers { out += "    \(a)\n" }
-        }
-        return out
+        r.heading("По серверам")
+        r.table(["Сервер", "Адрес", "Страна", "Ответ", ">TTL", ">Время"], rows.map { x in
+            let v = groupIndex(x).map { "вариант \($0 + 1)" } ?? x.status
+            return [RCell(x.resolver.name), RCell(x.resolver.ip, mono: true), RCell(x.resolver.country),
+                    RCell(v, groupIndex(x) == 0 ? .good : x.ok ? .warn : .bad),
+                    RCell(x.ttl.map(String.init) ?? "—"), RCell(x.ms.map { "\($0) мс" } ?? "—")]
+        })
+        return r
     }
 }
 

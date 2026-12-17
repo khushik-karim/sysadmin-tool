@@ -185,22 +185,30 @@ final class DNSBLModel: ObservableObject {
         running = false
     }
 
-    var report: String {
-        var out = "Проверка по спам-спискам (DNSBL): \(input)\n\(status ?? "")\n"
+    var report: Report {
+        guard !targets.isEmpty else { return Report() }
+        var r = Report("Проверка: \(input)")
+        let listed = targets.reduce(0) { $0 + $1.listedCount }
+        r.metrics([
+            RMetric("Адресов проверено", "\(targets.count)"),
+            RMetric("Попаданий в списки", "\(listed)", listed > 0 ? .bad : .good),
+        ])
+        if let s = status { r.notes([(listed > 0 ? .bad : .good, s)]) }
         for t in targets {
-            out += "\n\(t.value) — \(t.origin): " + (t.listedCount > 0 ? "в \(t.listedCount) списках" : "чисто") + "\n"
-            for r in t.results {
-                let mark = switch r.state {
-                case .listed: "[В СПИСКЕ]"
-                case .clean: "[чисто]"
-                case .info: "[инфо]"
-                case .refused: "[отказ]"
-                case .error: "[ошибка]"
+            r.heading("\(t.value) — \(t.origin)", t.listedCount > 0 ? "В списках: \(t.listedCount)" : "Ни в одном списке")
+            r.table(["Список", "Зона", "Результат", "Подробности"], t.results.map { x in
+                let (word, tone): (String, RTone) = switch x.state {
+                case .listed: ("в списке", .bad)
+                case .clean: ("чисто", .good)
+                case .info: ("инфо", .accent)
+                case .refused: ("отказ", .warn)
+                case .error: ("ошибка", .warn)
                 }
-                out += "  \(mark) \(r.list.name) (\(r.list.zone)): \(r.detail)" + (r.reason.isEmpty ? "" : " — \(r.reason)") + "\n"
-            }
+                return [RCell(x.list.name), RCell(x.list.zone, .muted, mono: true), RCell(word, tone),
+                        RCell(x.detail + (x.reason.isEmpty ? "" : " — \(x.reason)"))]
+            })
         }
-        return out
+        return r
     }
 }
 

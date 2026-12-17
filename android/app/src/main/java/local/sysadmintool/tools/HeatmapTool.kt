@@ -1,5 +1,16 @@
 package local.sysadmintool.tools
 
+import local.sysadmintool.core.RChart
+import local.sysadmintool.core.RMetric
+import local.sysadmintool.core.RSeries
+import local.sysadmintool.core.RTone
+import local.sysadmintool.core.RCell
+import local.sysadmintool.core.Report
+import local.sysadmintool.core.cell
+import local.sysadmintool.core.msText
+import local.sysadmintool.core.lossTone
+import local.sysadmintool.core.latencyTone
+import local.sysadmintool.core.signalTone
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -313,26 +324,31 @@ class HeatmapState(private val ctx: Context, private val scope: CoroutineScope) 
     fun undo() { if (points.isNotEmpty()) { points.removeAt(points.lastIndex); status = null; changed() } }
     fun clear() { points.clear(); status = null; changed() }
 
-    fun report(): String {
-        if (points.isEmpty()) return ""
+    fun report(): Report {
+        if (points.isEmpty()) return Report.EMPTY
         val f = SimpleDateFormat("HH:mm:ss", Locale.US)
-        val r = points.map { it.rssi }
-        val sb = StringBuilder("Точек замера: ${points.size}\n")
-        sb.append("Сигнал: мин ${r.min()} dBm, средн ${r.average().roundToInt()} dBm, макс ${r.max()} dBm\n")
-        sb.append("Слабый сигнал (< −70 dBm): ${r.count { it < -70 }} точ.\n\n")
-        sb.append("№    X     Y     Сигнал   Ping       Потери  Канал  BSSID              Время\n")
-        points.forEachIndexed { k, p ->
-            sb.append("${k + 1}".padEnd(5)).append(p.x.fmt(2).padEnd(6)).append(p.y.fmt(2).padEnd(6))
-                .append("${p.rssi} dBm".padEnd(9)).append((p.pingMs?.let { "${it.fmt(1)} мс" } ?: "—").padEnd(11))
-                .append((p.loss?.let { "${it.roundToInt()}%" } ?: "—").padEnd(8)).append("${p.channel}".padEnd(7))
-                .append((p.bssid ?: "—").padEnd(19)).append(f.format(Date(p.time))).append('\n')
-        }
-        return sb.toString()
+        val r = Report("Точек замера: ${points.size}")
+        val rs = points.map { it.rssi }
+        val weak = rs.count { it < -70 }
+        val pings = points.mapNotNull { it.pingMs }.sorted()
+        val avg = rs.average().roundToInt()
+        r.metrics(RMetric("Лучший сигнал", "${rs.max()} dBm", signalTone(rs.max())), RMetric("Средний", "$avg dBm", signalTone(avg)),
+            RMetric("Худший", "${rs.min()} dBm", signalTone(rs.min())), RMetric("Слабых точек", "$weak", if (weak > 0) RTone.WARN else RTone.GOOD, "сигнал < −70 dBm"),
+            RMetric("Ping медиана", if (pings.isEmpty()) "—" else msText(pings[pings.size / 2])))
+        renderPng()?.let { r.image(it, "Карта: ${metric.title.lowercase()}.") }
+        r.chart(RChart("Сигнал по точкам", "dBm", listOf(RSeries("", rs.map { it.toDouble() }, RTone.GOOD)), points.indices.map { "${it + 1}" },
+            bars = points.size <= 40, zero = false))
+        if (weak > 0) r.notes(listOf(RTone.WARN to "В $weak точк${if (weak == 1) "е" else "ах"} сигнал слабее −70 dBm: там возможны обрывы видео и звонков. Поможет перенос роутера ближе к центру или mesh-точка."))
+        r.table(listOf("№", ">Сигнал", ">Ping", ">Потери", ">Канал", "BSSID", "Время"), points.mapIndexed { k, p ->
+            listOf(cell("${k + 1}"), cell("${p.rssi} dBm", signalTone(p.rssi)), cell(p.pingMs?.let { "${it.fmt(1)} мс" } ?: "—"),
+                cell(p.loss?.let { "${it.roundToInt()} %" } ?: "—", if ((p.loss ?: 0.0) > 0) RTone.WARN else RTone.PLAIN),
+                cell("${p.channel}"), cell(p.bssid ?: "—", mono = true), cell(f.format(Date(p.time))))
+        })
+        return r
     }
 
-    /** PNG для сохранения: план, тепловой слой, точки со значениями и шкала. */
-    fun writePng(uri: Uri) {
-        try {
+    /** Картинка: план, тепловой слой, точки со значениями и шкала. */
+    fun renderBitmap(): Bitmap {
             val w = 1600
             val mapH = (w / aspect).toInt()
             val bmp = Bitmap.createBitmap(w, mapH + 70, Bitmap.Config.ARGB_8888)
@@ -376,6 +392,21 @@ class HeatmapState(private val ctx: Context, private val scope: CoroutineScope) 
                 c.drawRect(gx0 + k, legendY - 6, gx0 + k + 1, legendY + 6, bar)
             }
             c.drawText(metric.legend.second, gx0 + 416, legendY + 8, small)
+            return bmp
+    }
+
+    /** PNG для вложения в отчёт. */
+    fun renderPng(): ByteArray? = try {
+        val out = java.io.ByteArrayOutputStream()
+        val b = renderBitmap()
+        Bitmap.createScaledBitmap(b, 1000, (1000.0 * b.height / b.width).toInt(), true).compress(Bitmap.CompressFormat.PNG, 100, out)
+        out.toByteArray()
+    } catch (e: Exception) { null }
+
+    /** PNG для сохранения: план, тепловой слой, точки со значениями и шкала. */
+    fun writePng(uri: Uri) {
+        try {
+            val bmp = renderBitmap()
             ctx.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             Toast.makeText(ctx, "Картинка сохранена", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {

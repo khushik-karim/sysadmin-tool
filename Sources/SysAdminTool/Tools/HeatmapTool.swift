@@ -290,23 +290,40 @@ final class HeatmapModel: ObservableObject {
         return (v.min()!, v.reduce(0, +) / Double(v.count), v.max()!, weak)
     }
 
-    var report: String {
-        guard !points.isEmpty else { return "" }
+    var report: Report {
+        guard !points.isEmpty else { return Report() }
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-        var out = "Точек замера: \(points.count)\n"
-        let r = points.map(\.rssi)
-        out += "Сигнал: мин \(r.min()!) dBm, средн \(r.reduce(0, +) / r.count) dBm, макс \(r.max()!) dBm\n"
-        out += "Слабый сигнал (< −70 dBm): \(points.filter { $0.rssi < -70 }.count) точ.\n\n"
-        out += "№    X     Y     Сигнал   Шум      SNR    Ping       Потери  Канал  BSSID              Время\n"
-        for (k, p) in points.enumerated() {
-            func pad(_ s: String, _ n: Int) -> String { s.padding(toLength: max(n, s.count), withPad: " ", startingAt: 0) }
-            out += pad("\(k + 1)", 5) + pad(String(format: "%.2f", p.x), 6) + pad(String(format: "%.2f", p.y), 6)
-                + pad("\(p.rssi) dBm", 9) + pad(p.noise.map { "\($0) dBm" } ?? "—", 9)
-                + pad(p.snr.map { "\($0) dB" } ?? "—", 7) + pad(p.pingMs.map { "\($0.fmt(1)) мс" } ?? "—", 11)
-                + pad(p.loss.map { "\(Int($0))%" } ?? "—", 8) + pad("\(p.channel)", 7)
-                + pad(p.bssid ?? "—", 19) + f.string(from: p.date) + "\n"
+        var r = Report("Точек замера: \(points.count)")
+        let rs = points.map(\.rssi)
+        let weak = points.filter { $0.rssi < -70 }.count
+        let pings = points.compactMap(\.pingMs)
+        r.metrics([
+            RMetric("Лучший сигнал", "\(rs.max()!) dBm", signalTone(rs.max()!)),
+            RMetric("Средний", "\(rs.reduce(0, +) / rs.count) dBm", signalTone(rs.reduce(0, +) / rs.count)),
+            RMetric("Худший", "\(rs.min()!) dBm", signalTone(rs.min()!)),
+            RMetric("Слабых точек", "\(weak)", weak > 0 ? .warn : .good, note: "сигнал < −70 dBm"),
+            RMetric("Ping медиана", pings.isEmpty ? "—" : msText(pings.sorted()[pings.count / 2])),
+        ])
+        let w = 760.0, h = w / aspect
+        let canvas = HeatmapCanvas(model: self, interactive: false).frame(width: w, height: h)
+        let renderer = ImageRenderer(content: canvas)
+        renderer.scale = 2
+        if let img = renderer.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            r.image(png, "Карта: \(metric.title.lowercased()). \(metric.legend.0) — \(metric.legend.1).")
         }
-        return out
+        r.chart(RChart(title: "Сигнал по точкам", unit: "dBm", series: [RSeries(name: "", values: points.map { Double($0.rssi) }, tone: .good)],
+                       xLabels: points.indices.map { "\($0 + 1)" }, bars: points.count <= 40, zero: false))
+        if weak > 0 {
+            r.notes([(.warn, "В \(weak) точк\(weak == 1 ? "е" : "ах") сигнал слабее −70 dBm: там возможны обрывы видео и звонков. Поможет перенос роутера ближе к центру или mesh-точка.")])
+        }
+        r.table(["№", ">Сигнал", ">Шум", ">SNR", ">Ping", ">Потери", ">Канал", "BSSID", "Время"], points.enumerated().map { k, p in
+            [RCell("\(k + 1)"), RCell("\(p.rssi) dBm", signalTone(p.rssi)), RCell(p.noise.map { "\($0) dBm" } ?? "—"),
+             RCell(p.snr.map { "\($0) dB" } ?? "—"), RCell(p.pingMs.map { "\($0.fmt(1)) мс" } ?? "—"),
+             RCell(p.loss.map { "\(Int($0)) %" } ?? "—", (p.loss ?? 0) > 0 ? .warn : .plain), RCell("\(p.channel)"),
+             RCell(p.bssid ?? "—", mono: true), RCell(f.string(from: p.date))]
+        })
+        return r
     }
 
     func saveImage() {
