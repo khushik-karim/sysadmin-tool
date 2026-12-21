@@ -142,6 +142,12 @@ public static class ToolRouter
 
     static void OpenSsh(string ip)
     {
+        // Адрес уходит в командную строку cmd.exe: пропускаем только IP или имя узла, без &, |, пробелов и т. п.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(ip, @"^[A-Za-z0-9][A-Za-z0-9.:%_-]*$"))
+        {
+            MainWindow.Instance?.Toast("Некорректный адрес для SSH");
+            return;
+        }
         if (OperatingSystem.IsWindows())
         {
             // OpenSSH встроен в Windows 10/11; открываем его в новом окне консоли

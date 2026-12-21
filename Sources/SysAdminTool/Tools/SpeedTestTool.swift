@@ -49,8 +49,8 @@ final class SpeedTestModel: ObservableObject {
     @Published var error: String?
     @Published var finishedAt: Date?
 
-    static let base = "https://speed.cloudflare.com"
-    static let streams = 4
+    nonisolated static let base = "https://speed.cloudflare.com"
+    nonisolated static let streams = 4
     static let downSeconds = 10.0
     static let upSeconds = 8.0
 

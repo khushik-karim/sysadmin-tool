@@ -24,7 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -246,7 +246,7 @@ private fun BlRow(r: BlResult) {
     val (icon, color) = when (r.state) {
         Dnsbl.State.CLEAN -> Icons.Filled.CheckCircle to Green
         Dnsbl.State.INFO -> Icons.Filled.Info to Color(0xFF4DA3FF)
-        Dnsbl.State.REFUSED -> Icons.Filled.Help to Orange
+        Dnsbl.State.REFUSED -> Icons.AutoMirrored.Filled.Help to Orange
         Dnsbl.State.ERROR -> Icons.Filled.Warning to Orange
         Dnsbl.State.LISTED -> Icons.Filled.Error to Red
     }
