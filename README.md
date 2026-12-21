@@ -71,6 +71,14 @@
     <td align="center">Спам-списки</td>
     <td align="center">Помехи Wi-Fi</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-netmap.png" alt="Карта сети: роутер и устройства, разложенные по типам, со своими именами"></td>
+    <td><img src="docs/screenshots/mac-zone.png" alt="Проверка DNS-зоны example.com: серверы имён, делегирование и безопасность"></td>
+  </tr>
+  <tr>
+    <td align="center">Карта сети</td>
+    <td align="center">Проверка DNS-зоны</td>
+  </tr>
 </table>
 
 Любой результат можно сохранить как отчёт в PDF или HTML, с карточками, таблицами и графиками:
@@ -110,6 +118,12 @@
     <td align="center">Распространение DNS</td>
     <td align="center">Спам-списки</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/android-zone.png" width="260" alt="Проверка DNS-зоны: открытая передача зоны, SOA и DNSSEC"></td>
+  </tr>
+  <tr>
+    <td align="center">Проверка DNS-зоны</td>
+  </tr>
 </table>
 
 ### Windows
@@ -135,9 +149,11 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/win-ipcalc.png" alt="IP калькулятор: подсеть, двоичное представление и разбиение"></td>
+    <td><img src="docs/screenshots/win-zone.png" alt="Проверка DNS-зоны zonetransfer.me: открытая передача зоны на обоих серверах"></td>
   </tr>
   <tr>
     <td align="center">IP калькулятор</td>
+    <td align="center">Проверка DNS-зоны</td>
   </tr>
 </table>
 
