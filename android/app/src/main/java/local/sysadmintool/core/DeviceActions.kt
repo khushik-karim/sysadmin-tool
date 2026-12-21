@@ -41,6 +41,7 @@ fun DeviceMenu(
     name: String? = null,
     port: Int = 0,
     scheme: String? = null,
+    onEdit: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val h = if (':' in ip) "[$ip]" else ip
@@ -48,6 +49,7 @@ fun DeviceMenu(
         DropdownMenuItem(text = { Text(text) }, onClick = { onDismiss(); action() })
     }
     DropdownMenu(expanded, onDismiss) {
+        if (onEdit != null) { item("Имя, заметка и тип…", onEdit)(); HorizontalDivider() }
         if (scheme != null && port > 0) item("Открыть $scheme://…:$port") { openUri(ctx, "$scheme://$h:$port/") }()
         item("Открыть в браузере (http)") { openUri(ctx, "http://$h/") }()
         item("Открыть в браузере (https)") { openUri(ctx, "https://$h/") }()

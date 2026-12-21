@@ -242,6 +242,9 @@ public sealed class LanTool : ToolView
         public string Key = "", Ip = "";
         public string? Mac, Name;
         public DateTime First, Last;
+        /// <summary>Своё имя, заметка и тип, заданные вручную (хранятся только на этом компьютере).</summary>
+        public string? Label, Note, Kind;
+        public string? Display => Label ?? Name;
     }
 
     readonly TextBox _subnet = Ui.Field("подсеть, например 192.168.1.0/24", "", 220);
@@ -258,6 +261,21 @@ public sealed class LanTool : ToolView
     int _done, _total;
     string? _selfIp, _gateway;
 
+    // ---- для карты сети
+    public IReadOnlyList<Host> Hosts => _hosts;
+    public IReadOnlyDictionary<string, Known> History => _history;
+    public string? Gateway => _gateway;
+    public string? SelfIp => _selfIp;
+    public string Subnet => _subnet.Text ?? "";
+    public bool Scanning => _cts != null;
+    public bool IsNew(string key) => _newKeys.Contains(key);
+    /// <summary>Список устройств или история изменились.</summary>
+    public event Action? Changed;
+    public void Scan() { if (_cts == null) Start(); }
+    public void Stop() => _cts?.Cancel();
+    public string? Label(string? mac) => mac != null && _history.TryGetValue(mac, out var k) ? k.Label : null;
+    public string? Note(string? mac) => mac != null && _history.TryGetValue(mac, out var k) ? k.Note : null;
+
     public LanTool()
     {
         _history = Prefs.List<Known>("lan.history").ToDictionary(k => k.Key);
@@ -267,7 +285,7 @@ public sealed class LanTool : ToolView
         var top = Ui.V(10, Ui.Row(8, Ui.H(8, Ui.Caption("Сеть"), _subnet), _historyButton, _run), _progress, _status);
         top.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(top, Dock.Top);
-        var hint = Ui.Caption("Узлы ищутся ping-опросом всей подсети; устройства, которые не отвечают на ping, находятся по ARP-таблице. Правый клик по строке — действия с устройством.");
+        var hint = Ui.Caption("Узлы ищутся ping-опросом всей подсети; устройства, которые не отвечают на ping, находятся по ARP-таблице. Двойной щелчок по строке — своё имя, тип и заметка, правый клик — действия с устройством.");
         hint.Margin = new Thickness(0, 10, 0, 0);
         DockPanel.SetDock(hint, Dock.Bottom);
         Content = new DockPanel { Children = { top, hint, _table } };
@@ -419,7 +437,11 @@ public sealed class LanTool : ToolView
         {
             var isNew = _newKeys.Contains(h.Key);
             var vendor = Oui.Describe(h.Mac);
-            var nameCell = Ui.H(6, Ui.Text(h.Name ?? "", 13),
+            var label = Label(h.Mac);
+            var note = Note(h.Mac);
+            var nameCell = Ui.H(6, Ui.Text(label ?? h.Name ?? "", 13, weight: label != null ? FontWeight.SemiBold : FontWeight.Normal),
+                label != null && !string.IsNullOrEmpty(h.Name) ? Ui.Text(h.Name, 12, Ui.Secondary) : null,
+                note != null ? Ui.Icon(MaterialIconKind.NoteTextOutline, 14, Ui.Secondary).Also(i => ToolTip.SetTip(i, note)) : null,
                 h.Tag != null ? Badge(h.Tag, Ui.AccentDark) : null,
                 isNew ? Badge("Новое", new SolidColorBrush(Color.Parse("#8A5A00"))) : null);
             return new Table.Row(
@@ -428,8 +450,78 @@ public sealed class LanTool : ToolView
                 Table.Cell(h.Mac ?? "—", h.Mac == null ? Ui.Secondary : null, mono: true, size: 12),
                 Table.Cell(vendor, Ui.Secondary),
                 Table.Cell(h.Ms is { } ms ? Fmt.Ms(ms) : "ARP", Ui.Secondary, mono: true))
-            { ContextMenu = ToolRouter.DeviceMenu(this, h.Ip, h.Mac, h.Name) };
+            {
+                ContextMenu = WithEdit(ToolRouter.DeviceMenu(this, h.Ip, h.Mac, label ?? h.Name), h.Mac, h.Ip, h.Name),
+                OnDoubleClick = CanEdit(h.Mac) ? _ => EditDevice(h.Mac!, h.Ip, h.Name) : null,
+            };
         }));
+        Changed?.Invoke();
+    }
+
+    static bool CanEdit(string? mac) =>
+        mac != null && Regex.IsMatch(mac, "^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$") && mac != "00:00:00:00:00:00";
+
+    /// <summary>Добавляет в меню устройства пункт «Имя, заметка и тип…».</summary>
+    public ContextMenu WithEdit(ContextMenu m, string? mac, string ip, string? hostname, Action? saved = null, Window? owner = null)
+    {
+        if (!CanEdit(mac)) return m;
+        var mi = new MenuItem { Header = "Имя, заметка и тип…", Icon = Ui.Icon(MaterialIconKind.Pencil, 16) };
+        mi.Click += (_, _) => EditDevice(mac!, ip, hostname, saved, owner);
+        m.Items.Insert(0, mi);
+        m.Items.Insert(1, new Separator());
+        return m;
+    }
+
+    /// <summary>Окно «Своё имя, тип и заметка» для устройства (запись в истории создаётся, если её ещё нет).</summary>
+    public void EditDevice(string mac, string ip, string? hostname, Action? saved = null, Window? owner = null)
+    {
+        if (!_history.TryGetValue(mac, out var k))
+        {
+            var now = DateTime.Now;
+            k = new Known { Key = mac, Ip = ip, Mac = mac, Name = hostname, First = now, Last = now };
+        }
+        var label = Ui.Field("например, Принтер бухгалтерии", k.Label ?? "", mono: false);
+        var kinds = new[] { "Определять автоматически" }.Concat(DeviceKinds.All.Select(x => x.Single())).ToList();
+        var current = DeviceKinds.Parse(k.Kind) is { } ck ? Array.IndexOf(DeviceKinds.All, ck) + 1 : 0;
+        var kindBox = Ui.Combo(kinds, current, _ => { }, 280);
+        var note = new TextBox
+        {
+            Text = k.Note ?? "", Watermark = "где стоит, кто отвечает, инвентарный номер…", AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap, MinHeight = 70, MaxHeight = 140, MaxLength = 500,
+        };
+        label.MaxLength = 80;
+        var w = new Window
+        {
+            Title = "Устройство", Width = 540, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = new SolidColorBrush(Color.Parse("#15191E")),
+        };
+        void Save()
+        {
+            static string? Clean(string? s, int max) { var t = (s ?? "").Trim(); return t.Length == 0 ? null : t.Length > max ? t[..max] : t; }
+            k.Label = Clean(label.Text, 80);
+            k.Note = Clean(note.Text, 500);
+            k.Kind = kindBox.SelectedIndex > 0 ? DeviceKinds.All[kindBox.SelectedIndex - 1].Key() : null;
+            _history[mac] = k;
+            SaveHistory();
+            Render();
+            saved?.Invoke();
+            w.Close();
+        }
+        var save = Ui.Button("Сохранить", Save, accent: true);
+        var cancel = Ui.Button("Отмена", () => w.Close());
+        Control Line(string key, Control c) => new Grid { ColumnDefinitions = new("120,*"), Children = { Ui.Text(key, 13, Ui.Secondary).Also(t => t.VerticalAlignment = VerticalAlignment.Center), c.Also(x => Grid.SetColumn(x, 1)) } };
+        var buttons = Ui.H(8, cancel, save);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        w.Content = Ui.V(10,
+            Ui.Headline("Устройство"),
+            Ui.Kv("MAC", mac, 120), Ui.Kv("Последний IP", k.Ip, 120),
+            Ui.Kv("Производитель", Oui.Describe(mac) is { Length: > 0 } v ? v : "—", 120, mono: false),
+            Ui.Kv("Имя в сети", hostname ?? k.Name ?? "—", 120),
+            Line("Своё имя", label), Line("Тип", kindBox), Line("Заметка", note),
+            Ui.Caption("Имя, тип и заметка видны в сканере LAN, на карте сети и в отчётах. Хранятся только на этом компьютере."),
+            buttons).Also(v => v.Margin = new Thickness(18));
+        label.OnEnter(Save);
+        if ((owner ?? TopLevel.GetTopLevel(this) as Window ?? MainWindow.Instance) is { } o) w.ShowDialog(o); else w.Show();
     }
 
     static Border Badge(string text, IBrush bg) => new()
@@ -454,19 +546,25 @@ public sealed class LanTool : ToolView
                 var del = new Button { Content = Ui.Icon(MaterialIconKind.TrashCanOutline, 15, Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(4) };
                 ToolTip.SetTip(del, "Забыть устройство");
                 del.Click += (_, _) => { _history.Remove(k.Key); _newKeys.Remove(k.Key); SaveHistory(); Fill(); Render(); };
+                var nameCell = Ui.H(6, Ui.Text(k.Display ?? "—", 13, k.Display == null ? Ui.Secondary : null, k.Label != null ? FontWeight.SemiBold : FontWeight.Normal),
+                    k.Note != null ? Ui.Icon(MaterialIconKind.NoteTextOutline, 14, Ui.Secondary).Also(i => ToolTip.SetTip(i, k.Note)) : null);
                 return new Table.Row(
-                    Table.Cell(k.Name ?? "—", k.Name == null ? Ui.Secondary : null),
+                    nameCell,
                     Table.Cell(k.Ip, mono: true),
                     Table.Cell(k.Mac ?? "—", mono: true, size: 12),
                     Table.Cell(Oui.Describe(k.Mac), Ui.Secondary),
                     Table.Cell(Fmt.DateTimeShort(k.First), Ui.Secondary),
                     Table.Cell(Fmt.DateTimeShort(k.Last), Ui.Secondary),
-                    del);
+                    del)
+                {
+                    ContextMenu = WithEdit(ToolRouter.DeviceMenu(this, k.Ip, k.Mac, k.Display), k.Mac, k.Ip, k.Name, Fill, w),
+                    OnDoubleClick = CanEdit(k.Mac) ? _ => EditDevice(k.Mac!, k.Ip, k.Name, Fill, w) : null,
+                };
             }));
         }
         Fill();
         var clear = Ui.Button("Очистить историю", () => { _history.Clear(); _newKeys.Clear(); SaveHistory(); Fill(); Render(); }, MaterialIconKind.DeleteSweep);
-        var head = Ui.Row(10, Ui.Caption($"Устройства, найденные при прошлых сканированиях. Новые помечаются в списке значком «Новое»."), clear);
+        var head = Ui.Row(10, Ui.Caption("Устройства, найденные при прошлых сканированиях. Двойной щелчок — своё имя, тип и заметка. Очистка истории удаляет и их."), clear);
         head.Margin = new Thickness(0, 0, 0, 10);
         DockPanel.SetDock(head, Dock.Top);
         w.Content = new DockPanel { Margin = new Thickness(16), Children = { head, table } };
@@ -486,11 +584,18 @@ public sealed class LanTool : ToolView
         if (vendors.Count > 1)
             r.Chart(new RChart("Производители", "шт.", [new RSeries("", vendors.Select(v => (double?)v.Item2).ToList())])
                 { XLabels = vendors.Select(v => v.Key.Length > 14 ? v.Key[..14] : v.Key).ToList(), Bars = true });
-        r.Table(["IP", "Имя", "MAC", "Производитель", ">Отклик", "Отметка"], _hosts.Select(h => new[]
+        var withNotes = _hosts.Any(h => Note(h.Mac) != null);
+        string[] head = withNotes ? ["IP", "Имя", "MAC", "Производитель", ">Отклик", "Отметка", "Заметка"] : ["IP", "Имя", "MAC", "Производитель", ">Отклик", "Отметка"];
+        r.Table(head, _hosts.Select(h =>
         {
-            R.C(h.Ip, mono: true), R.C(string.Join("\n", new[] { h.Tag, h.Name }.Where(x => !string.IsNullOrEmpty(x)))), R.C(h.Mac ?? "—", mono: true),
-            R.C(Oui.Describe(h.Mac) ?? ""), R.C(R.Ms(h.Ms), R.Latency(h.Ms)),
-            R.C(_newKeys.Contains(h.Key) ? "новое" : "", _newKeys.Contains(h.Key) ? RTone.Warn : RTone.Plain),
+            var row = new List<RCell>
+            {
+                R.C(h.Ip, mono: true), R.C(string.Join("\n", new[] { h.Tag, Label(h.Mac) ?? h.Name }.Where(x => !string.IsNullOrEmpty(x)))), R.C(h.Mac ?? "—", mono: true),
+                R.C(Oui.Describe(h.Mac) ?? ""), R.C(R.Ms(h.Ms), R.Latency(h.Ms)),
+                R.C(_newKeys.Contains(h.Key) ? "новое" : "", _newKeys.Contains(h.Key) ? RTone.Warn : RTone.Plain),
+            };
+            if (withNotes) row.Add(R.C(Note(h.Mac) ?? "", RTone.Muted));
+            return row.ToArray();
         }));
         return r;
     }

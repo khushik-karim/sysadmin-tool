@@ -22,7 +22,13 @@ struct KnownDevice: Codable, Identifiable, Hashable {
     var name: String
     let firstSeen: Date
     var lastSeen: Date
+    /// Имя, заметка и тип, заданные пользователем.
+    var label: String? = nil
+    var note: String? = nil
+    var kind: DeviceKind? = nil
     var vendor: String { OUI.describe(mac) }
+    /// Имя для показа: своё, иначе из DNS.
+    var display: String { label?.isEmpty == false ? label! : name }
 }
 
 @MainActor
@@ -30,6 +36,8 @@ final class LANModel: ObservableObject {
     @Published var hosts: [LANHost] = []
     @Published var history: [String: KnownDevice] = Store.load("lan.history", as: [String: KnownDevice].self) ?? [:]
     @Published var showHistory = false
+    /// Устройство, у которого сейчас редактируются имя и заметка.
+    @Published var editing: KnownDevice?
     @Published var subnet = ""
     @Published var sweeping = false
     @Published var progress = 0
@@ -114,7 +122,7 @@ final class LANModel: ObservableObject {
 
     var newCount: Int { hosts.filter(\.isNew).count }
 
-    private static func validMAC(_ m: String) -> Bool {
+    fileprivate static func validMAC(_ m: String) -> Bool {
         WakeOnLAN.macBytes(m) != nil && m != "00:00:00:00:00:00" && m != "ff:ff:ff:ff:ff:ff"
     }
 
@@ -146,6 +154,44 @@ final class LANModel: ObservableObject {
         Store.save("lan.history", history)
     }
 
+    /// Своё имя устройства (если задано).
+    func label(_ mac: String) -> String? {
+        guard let l = history[mac]?.label, !l.isEmpty else { return nil }
+        return l
+    }
+
+    func note(_ mac: String) -> String? {
+        guard let n = history[mac]?.note, !n.isEmpty else { return nil }
+        return n
+    }
+
+    /// Запись истории для редактора имени и заметки; устройство без MAC в историю не попадает.
+    func prepareEdit(mac: String, ip: String, hostname: String) -> KnownDevice? {
+        guard Self.validMAC(mac) else { return nil }
+        if history[mac] == nil {
+            let now = Date()
+            history[mac] = KnownDevice(mac: mac, ip: ip, name: hostname == "шлюз" ? "" : hostname, firstSeen: now, lastSeen: now)
+        }
+        return history[mac]
+    }
+
+    func edit(mac: String, ip: String, hostname: String) {
+        editing = prepareEdit(mac: mac, ip: ip, hostname: hostname)
+    }
+
+    func saveInfo(mac: String, label: String, note: String, kind: DeviceKind?) {
+        guard var k = history[mac] else { return }
+        let l = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        k.label = l.isEmpty ? nil : String(l.prefix(80))
+        k.note = n.isEmpty ? nil : String(n.prefix(500))
+        k.kind = kind
+        history[mac] = k
+        Store.save("lan.history", history)
+    }
+
+    static func canEdit(_ mac: String) -> Bool { validMAC(mac) }
+
     func forget(_ mac: String) {
         history[mac] = nil
         Store.save("lan.history", history)
@@ -174,8 +220,12 @@ final class LANModel: ObservableObject {
             r.chart(RChart(title: "Производители", unit: "шт.", series: [RSeries(name: "", values: vendors.map { Double($0.1) })],
                            xLabels: vendors.map { String($0.0.prefix(14)) }, bars: true))
         }
-        r.table(["IP", "MAC", "Производитель", "Имя", "Отметка"], hosts.sorted { $0.sortKey < $1.sortKey }.map { h in
-            [RCell(h.ip, mono: true), RCell(h.mac, mono: true), RCell(h.vendor), RCell(h.hostname), RCell(h.isNew ? "новое" : "", h.isNew ? .warn : .plain)]
+        let sorted = hosts.sorted { $0.sortKey < $1.sortKey }
+        let withNotes = sorted.contains { note($0.mac) != nil }
+        r.table(["IP", "MAC", "Производитель", "Имя"] + (withNotes ? ["Заметка"] : []) + ["Отметка"], sorted.map { h in
+            [RCell(h.ip, mono: true), RCell(h.mac, mono: true), RCell(h.vendor), RCell(label(h.mac) ?? h.hostname)]
+                + (withNotes ? [RCell(note(h.mac) ?? "")] : [])
+                + [RCell(h.isNew ? "новое" : "", h.isNew ? .warn : .plain)]
         })
         return r
     }
@@ -313,7 +363,7 @@ struct LANView: View {
                         .foregroundStyle(.orange)
                 }
                 Spacer()
-                Text("Правый клик по устройству — действия").font(.caption).foregroundStyle(.secondary)
+                Text("Двойной щелчок — имя и заметка, правый клик — действия").font(.caption).foregroundStyle(.secondary)
             }
             if model.needsPermission {
                 HStack {
@@ -350,7 +400,15 @@ struct LANView: View {
                 .width(min: 120, ideal: 170)
                 TableColumn("Имя", value: \.hostname) { h in
                     HStack(spacing: 6) {
-                        Text(h.hostname).textSelection(.enabled)
+                        if let l = model.label(h.mac) {
+                            Text(l).fontWeight(.medium)
+                            if !h.hostname.isEmpty, h.hostname != l { Text(h.hostname).foregroundStyle(.secondary) }
+                        } else {
+                            Text(h.hostname).textSelection(.enabled)
+                        }
+                        if let n = model.note(h.mac) {
+                            Image(systemName: "note.text").foregroundStyle(.secondary).help(n)
+                        }
                         if h.isNew {
                             Text("Новое")
                                 .font(.caption2.bold())
@@ -364,11 +422,20 @@ struct LANView: View {
             }
             .contextMenu(forSelectionType: LANHost.ID.self) { ids in
                 if let ip = ids.first, let h = model.hosts.first(where: { $0.ip == ip }) {
-                    DeviceMenu(ip: h.ip, mac: h.mac, name: h.hostname)
+                    if LANModel.canEdit(h.mac) {
+                        Button("Имя, заметка и тип…") { model.edit(mac: h.mac, ip: h.ip, hostname: h.hostname) }
+                        Divider()
+                    }
+                    DeviceMenu(ip: h.ip, mac: h.mac, name: model.label(h.mac) ?? h.hostname)
+                }
+            } primaryAction: { ids in
+                if let ip = ids.first, let h = model.hosts.first(where: { $0.ip == ip }) {
+                    model.edit(mac: h.mac, ip: h.ip, hostname: h.hostname)
                 }
             }
             .onChange(of: model.sortOrder) { model.hosts.sort(using: model.sortOrder) }
             .sheet(isPresented: $model.showHistory) { LANHistorySheet(model: model) }
+            .sheet(item: $model.editing) { d in DeviceInfoSheet(model: model, device: d) }
         }
         .task {
             await model.detectSubnet()
@@ -381,6 +448,7 @@ struct LANHistorySheet: View {
     @ObservedObject var model: LANModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
+    @State private var editing: KnownDevice?
 
     private static let dateStyle = Date.FormatStyle().day(.twoDigits).month(.twoDigits).year(.twoDigits).hour().minute()
 
@@ -401,7 +469,12 @@ struct LANHistorySheet: View {
                     Circle().fill(online.contains(d.mac) ? Color.green : Color.gray.opacity(0.4)).frame(width: 8, height: 8)
                 }
                 .width(12)
-                TableColumn("Имя") { d in Text(d.name.isEmpty ? "—" : d.name) }
+                TableColumn("Имя") { d in
+                    HStack(spacing: 4) {
+                        Text(d.display.isEmpty ? "—" : d.display).fontWeight(d.label == nil ? .regular : .medium)
+                        if let n = d.note, !n.isEmpty { Image(systemName: "note.text").foregroundStyle(.secondary).help(n) }
+                    }
+                }
                 TableColumn("Последний IP") { d in Text(d.ip).font(.system(.body, design: .monospaced)) }
                     .width(min: 110, ideal: 120)
                 TableColumn("MAC") { d in Text(d.mac).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
@@ -420,8 +493,12 @@ struct LANHistorySheet: View {
             }
             .contextMenu(forSelectionType: KnownDevice.ID.self) { ids in
                 if let mac = ids.first, let d = model.history[mac] {
-                    DeviceMenu(ip: d.ip, mac: d.mac, name: d.name)
+                    Button("Имя, заметка и тип…") { editing = model.history[d.mac] }
+                    Divider()
+                    DeviceMenu(ip: d.ip, mac: d.mac, name: d.display)
                 }
+            } primaryAction: { ids in
+                if let mac = ids.first { editing = model.history[mac] }
             }
             HStack {
                 Button("Очистить историю", role: .destructive) { confirmClear = true }
@@ -432,10 +509,88 @@ struct LANHistorySheet: View {
         }
         .padding(20)
         .frame(minWidth: 860, minHeight: 480)
+        .sheet(item: $editing) { d in DeviceInfoSheet(model: model, device: d) }
         .confirmationDialog("Очистить историю устройств?", isPresented: $confirmClear) {
             Button("Очистить", role: .destructive) { model.clearHistory() }
         } message: {
-            Text("Все известные устройства будут забыты; следующее сканирование начнёт историю заново.")
+            Text("Все известные устройства будут забыты вместе с именами и заметками; следующее сканирование начнёт историю заново.")
+        }
+    }
+}
+
+/// Своё имя, заметка и тип устройства. Хранятся в истории по MAC-адресу.
+struct DeviceInfoSheet: View {
+    @ObservedObject var model: LANModel
+    let device: KnownDevice
+    @Environment(\.dismiss) private var dismiss
+    @State private var label = ""
+    @State private var note = ""
+    @State private var kind: DeviceKind?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Устройство").font(.title2.bold())
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow {
+                    Text("MAC").foregroundStyle(.secondary)
+                    Text(device.mac).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Последний IP").foregroundStyle(.secondary)
+                    Text(device.ip).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Производитель").foregroundStyle(.secondary)
+                    Text(device.vendor.isEmpty ? "—" : device.vendor)
+                }
+                if !device.name.isEmpty {
+                    GridRow {
+                        Text("Имя в сети").foregroundStyle(.secondary)
+                        Text(device.name)
+                    }
+                }
+                GridRow {
+                    Text("Своё имя").foregroundStyle(.secondary)
+                    TextField("например, Принтер бухгалтерии", text: $label)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Тип").foregroundStyle(.secondary)
+                    Picker("", selection: $kind) {
+                        Text("Определять автоматически").tag(DeviceKind?.none)
+                        Divider()
+                        ForEach(DeviceKind.allCases) { k in
+                            Label(k.single, systemImage: k.icon).tag(DeviceKind?.some(k))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 280, alignment: .leading)
+                }
+                GridRow(alignment: .top) {
+                    Text("Заметка").foregroundStyle(.secondary)
+                    TextField("где стоит, кто отвечает, инвентарный номер…", text: $note, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(3...6)
+                }
+            }
+            Text("Имя, тип и заметка видны в сканере LAN, на карте сети и в отчётах. Хранятся только на этом компьютере.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Сохранить") {
+                    model.saveInfo(mac: device.mac, label: label, note: note, kind: kind)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .onAppear {
+            label = device.label ?? ""
+            note = device.note ?? ""
+            kind = device.kind
         }
     }
 }

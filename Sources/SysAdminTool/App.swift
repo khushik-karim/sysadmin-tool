@@ -31,9 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - Навигация
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
-    case overview, wifi, heatmap, interference, lan, discovery
+    case overview, wifi, heatmap, interference, lan, netmap, discovery
     case ping, traceroute, mtr, speedtest, monitor, portscan
-    case dns, whois, propagation, http, certs, mail, dnsbl
+    case dns, whois, propagation, zone, http, certs, mail, dnsbl
     case ipcalc, wol, converters
 
     var id: String { rawValue }
@@ -45,6 +45,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .heatmap: "Тепловая карта Wi-Fi"
         case .interference: "Помехи Wi-Fi"
         case .lan: "Сканер LAN / ARP"
+        case .netmap: "Карта сети"
         case .discovery: "Сервисы в сети"
         case .ping: "Ping"
         case .traceroute: "Traceroute"
@@ -55,6 +56,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .dns: "DNS Lookup"
         case .whois: "Whois"
         case .propagation: "Распространение DNS"
+        case .zone: "Проверка DNS-зоны"
         case .http: "HTTP / SSL"
         case .certs: "Сроки сертификатов"
         case .mail: "Проверка почты"
@@ -72,6 +74,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .heatmap: "square.grid.3x3.fill"
         case .interference: "waveform.badge.exclamationmark"
         case .lan: "desktopcomputer"
+        case .netmap: "point.3.connected.trianglepath.dotted"
         case .discovery: "bonjour"
         case .ping: "waveform.path.ecg"
         case .traceroute: "point.topleft.down.to.point.bottomright.curvepath"
@@ -82,6 +85,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .dns: "globe"
         case .whois: "person.text.rectangle"
         case .propagation: "globe.europe.africa"
+        case .zone: "server.rack"
         case .http: "lock.shield"
         case .certs: "calendar.badge.clock"
         case .mail: "envelope.badge.shield.half.filled"
@@ -94,9 +98,9 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
 
     var section: String {
         switch self {
-        case .overview, .wifi, .heatmap, .interference, .lan, .discovery: "Сеть"
+        case .overview, .wifi, .heatmap, .interference, .lan, .netmap, .discovery: "Сеть"
         case .ping, .traceroute, .mtr, .portscan, .monitor, .speedtest: "Диагностика"
-        case .dns, .whois, .http, .mail, .propagation, .dnsbl, .certs: "DNS и веб"
+        case .dns, .whois, .http, .mail, .propagation, .zone, .dnsbl, .certs: "DNS и веб"
         case .ipcalc, .wol, .converters: "Утилиты"
         }
     }
@@ -132,6 +136,8 @@ struct ContentView: View {
     @StateObject private var monitor = MonitorModel()
     @StateObject private var dnsbl = DNSBLModel()
     @StateObject private var propagation = PropagationModel()
+    @StateObject private var netmap = NetMapModel()
+    @StateObject private var zone = ZoneModel()
 
     var body: some View {
         NavigationSplitView {
@@ -223,6 +229,8 @@ struct ContentView: View {
         case .monitor: MonitorView(model: monitor)
         case .dnsbl: DNSBLView(model: dnsbl)
         case .propagation: PropagationView(model: propagation)
+        case .netmap: NetMapView(model: netmap, lan: lan)
+        case .zone: ZoneView(model: zone)
         }
     }
 }

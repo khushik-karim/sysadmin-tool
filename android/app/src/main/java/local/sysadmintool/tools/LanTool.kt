@@ -24,6 +24,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.font.FontWeight
+import local.sysadmintool.core.DeviceKind
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,7 +96,13 @@ data class LanHost(
 }
 
 /** Устройство, которое уже встречалось в сети. */
-data class KnownDevice(val key: String, val ip: String, val mac: String?, val name: String?, val first: Long, val last: Long)
+data class KnownDevice(
+    val key: String, val ip: String, val mac: String?, val name: String?, val first: Long, val last: Long,
+    /** Своё имя, заметка и тип, заданные вручную (хранятся только на этом устройстве). */
+    val label: String? = null, val note: String? = null, val kind: String? = null,
+) {
+    val display get() = label ?: name
+}
 
 /**
  * Android 10+ не даёт приложениям читать таблицу ARP (/proc/net/arp, ip neigh), поэтому
@@ -111,7 +123,8 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
     val history = mutableStateMapOf<String, KnownDevice>().apply {
         prefs.objects("lan.history")?.forEach { o ->
             val k = KnownDevice(o.getString("key"), o.getString("ip"), o.optString("mac").ifEmpty { null },
-                o.optString("name").ifEmpty { null }, o.getLong("first"), o.getLong("last"))
+                o.optString("name").ifEmpty { null }, o.getLong("first"), o.getLong("last"),
+                o.optString("label").ifEmpty { null }, o.optString("note").ifEmpty { null }, o.optString("kind").ifEmpty { null })
             put(k.key, k)
         }
     }
@@ -124,7 +137,31 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
     private fun saveHistory() = prefs.setObjects("lan.history", history.values.map {
         JSONObject().put("key", it.key).put("ip", it.ip).put("mac", it.mac ?: "").put("name", it.name ?: "")
             .put("first", it.first).put("last", it.last)
+            .put("label", it.label ?: "").put("note", it.note ?: "").put("kind", it.kind ?: "")
     })
+
+    /** Устройство, которое сейчас редактируется (окно «Имя, заметка и тип»). */
+    var editing by mutableStateOf<KnownDevice?>(null)
+
+    fun label(key: String) = history[key]?.label
+    fun note(key: String) = history[key]?.note
+
+    /** Открывает редактор; запись в истории создаётся, если её ещё нет. */
+    fun edit(h: LanHost) {
+        val now = System.currentTimeMillis()
+        editing = history[h.historyKey] ?: KnownDevice(h.historyKey, h.ip, h.mac, h.name, now, now)
+    }
+
+    fun edit(d: KnownDevice) { editing = d }
+
+    fun saveInfo(d: KnownDevice, label: String, note: String, kind: DeviceKind?) {
+        val cur = history[d.key] ?: d
+        history[d.key] = cur.copy(
+            label = label.trim().take(80).ifEmpty { null }, note = note.trim().take(500).ifEmpty { null }, kind = kind?.key,
+        )
+        saveHistory()
+        editing = null
+    }
 
     /** Первое сканирование только наполняет историю; дальше незнакомые устройства помечаются «Новое». */
     private fun remember() {
@@ -153,9 +190,11 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
         r.text(status)
         val ms = hosts.map { it.ms }
         if (ms.count { it != null } > 1) r.chart(RChart("Время отклика", "мс", listOf(RSeries("", ms)), hosts.map { it.ip.substringAfterLast('.') }, bars = hosts.size <= 40))
-        r.table(listOf("IP", "Имя", "MAC", ">Отклик", "Открытые порты", "Отметка"), hosts.map { h ->
-            listOf(cell(h.ip, mono = true), cell(listOfNotNull(h.tag, h.name).joinToString("\n")), cell(h.mac ?: "—", mono = true),
-                cell(msText(h.ms), latencyTone(h.ms)), cell(h.openPorts.joinToString(", ")), cell(if (isNew(h)) "новое" else "", if (isNew(h)) RTone.WARN else RTone.PLAIN))
+        val withNotes = hosts.any { note(it.historyKey) != null }
+        r.table(listOf("IP", "Имя", "MAC", ">Отклик", "Открытые порты", "Отметка") + if (withNotes) listOf("Заметка") else emptyList(), hosts.map { h ->
+            listOf(cell(h.ip, mono = true), cell(listOfNotNull(h.tag, label(h.historyKey) ?: h.name).joinToString("\n")), cell(h.mac ?: "—", mono = true),
+                cell(msText(h.ms), latencyTone(h.ms)), cell(h.openPorts.joinToString(", ")), cell(if (isNew(h)) "новое" else "", if (isNew(h)) RTone.WARN else RTone.PLAIN)) +
+                if (withNotes) listOf(cell(note(h.historyKey) ?: "", RTone.MUTED)) else emptyList()
         })
         return r
     }
@@ -287,17 +326,21 @@ fun LanScreen(s: LanState) {
             }
         }
         if (s.showHistory) LanHistoryDialog(s)
+        s.editing?.let { DeviceInfoDialog(s, it) }
 
         SectionCard(modifier = Modifier.weight(1f, fill = false)) {
             LazyColumn {
                 items(s.hosts, key = { it.ip }) { h ->
                     var menu by remember { mutableStateOf(false) }
                     Box {
-                    DeviceMenu(menu, { menu = false }, h.ip, h.mac, h.name)
+                    val label = s.label(h.historyKey)
+                    val note = s.note(h.historyKey)
+                    DeviceMenu(menu, { menu = false }, h.ip, h.mac, label ?: h.name, onEdit = if (h.via == "self") null else ({ s.edit(h) }))
                     Column(Modifier.fillMaxWidth().clickable { menu = true }.padding(vertical = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("● ", color = Green)
-                            Text(h.ip, fontFamily = Mono, modifier = Modifier.weight(1f))
+                            Text(h.ip, fontFamily = Mono)
+                            Text(label?.let { "  $it" } ?: "", fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
                             if (s.isNew(h)) Text("Новое  ", color = Orange, style = MaterialTheme.typography.labelMedium)
                             h.tag?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
                             Text(
@@ -307,6 +350,7 @@ fun LanScreen(s: LanState) {
                         }
                         val extra = listOfNotNull(
                             h.name,
+                            note?.let { "📝 $it" },
                             h.mac?.let { m -> local.sysadmintool.core.Oui.describe(m).let { v -> if (v.isEmpty()) m else "$m ($v)" } },
                             h.openPorts.takeIf { it.isNotEmpty() }?.joinToString(prefix = "порты: ") { p -> "$p" + (Ports.common[p]?.let { " $it" } ?: "") },
                         )
@@ -325,7 +369,7 @@ fun LanScreen(s: LanState) {
             )
         }
         Text(
-            "Нажмите на устройство — действия. Android 10+ не даёт приложениям видеть MAC-адреса соседей, поэтому история ведётся по IP; устройства без открытых портов, не отвечающие на ping, могут не найтись.",
+            "Нажмите на устройство — своё имя, тип, заметка и действия. Android 10+ не даёт приложениям видеть MAC-адреса соседей, поэтому история ведётся по IP; устройства без открытых портов, не отвечающие на ping, могут не найтись.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -339,16 +383,18 @@ private fun LanHistoryDialog(s: LanState) {
     AlertDialog(
         onDismissRequest = { s.showHistory = false },
         title = { Text("История устройств (${s.history.size})") },
+        // нажатие на устройство — своё имя, тип и заметка
         text = {
             LazyColumn(Modifier.heightIn(max = 460.dp)) {
                 items(s.history.values.sortedByDescending { it.last }, key = { it.key }) { d ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { s.edit(d) }.padding(vertical = 4.dp)) {
                         Text("● ", color = if (d.key in online) Green else Color.Gray)
                         Column(Modifier.weight(1f)) {
-                            Text(d.name ?: d.ip, style = MaterialTheme.typography.bodyMedium)
+                            Text(d.display ?: d.ip, style = MaterialTheme.typography.bodyMedium, fontWeight = if (d.label != null) FontWeight.Medium else null)
+                            d.note?.let { Text("📝 $it", style = MaterialTheme.typography.bodySmall, maxLines = 2) }
                             Text(
                                 listOfNotNull(
-                                    listOfNotNull(d.ip.takeIf { d.name != null }, d.mac).joinToString(" · ").ifEmpty { null },
+                                    listOfNotNull(d.ip.takeIf { d.display != null }, d.mac).joinToString(" · ").ifEmpty { null },
                                     "впервые ${df.format(Date(d.first))}, последний раз ${df.format(Date(d.last))}",
                                 ).joinToString("\n"),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -366,5 +412,49 @@ private fun LanHistoryDialog(s: LanState) {
             if (confirm) TextButton(onClick = { s.clearHistory(); confirm = false }) { Text("Точно очистить?", color = Orange) }
             else TextButton(onClick = { confirm = true }, enabled = s.history.isNotEmpty()) { Text("Очистить") }
         },
+    )
+}
+
+/** Своё имя, тип и заметка устройства. */
+@Composable
+fun DeviceInfoDialog(s: LanState, d: KnownDevice) {
+    var label by remember(d.key) { mutableStateOf(d.label ?: "") }
+    var note by remember(d.key) { mutableStateOf(d.note ?: "") }
+    var kind by remember(d.key) { mutableStateOf(DeviceKind.parse(d.kind)) }
+    var kindMenu by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { s.editing = null },
+        title = { Text("Устройство") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    listOfNotNull(
+                        "IP: ${d.ip}", d.mac?.let { "MAC: $it" },
+                        d.mac?.let { local.sysadmintool.core.Oui.describe(it) }?.takeIf { it.isNotEmpty() }?.let { "Производитель: $it" },
+                        d.name?.let { "Имя в сети: $it" },
+                    ).joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall, fontFamily = Mono,
+                )
+                OutlinedTextField(label, { label = it.take(80) }, singleLine = true, label = { Text("Своё имя") },
+                    placeholder = { Text("например, Принтер бухгалтерии") }, modifier = Modifier.fillMaxWidth())
+                Box {
+                    OutlinedButton(onClick = { kindMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Тип: " + (kind?.single ?: "определять автоматически"))
+                    }
+                    DropdownMenu(kindMenu, { kindMenu = false }) {
+                        DropdownMenuItem(text = { Text("Определять автоматически") }, onClick = { kind = null; kindMenu = false })
+                        DeviceKind.entries.forEach { k ->
+                            DropdownMenuItem(text = { Text(k.single) }, leadingIcon = { Icon(k.icon, null) }, onClick = { kind = k; kindMenu = false })
+                        }
+                    }
+                }
+                OutlinedTextField(note, { note = it.take(500) }, label = { Text("Заметка") }, minLines = 2, maxLines = 5,
+                    placeholder = { Text("где стоит, кто отвечает, инвентарный номер…") }, modifier = Modifier.fillMaxWidth())
+                Text("Имя, тип и заметка видны в сканере LAN, на карте сети и в отчётах. Хранятся только на этом устройстве.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { s.saveInfo(d, label, note, kind) }) { Text("Сохранить") } },
+        dismissButton = { TextButton(onClick = { s.editing = null }) { Text("Отмена") } },
     )
 }

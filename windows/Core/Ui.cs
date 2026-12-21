@@ -409,6 +409,7 @@ public sealed class Table : Border
             }
             var b = new Border { Child = g, Padding = new Thickness(10, r.Tall ? 6 : 5), Background = i++ % 2 == 1 ? Ui.RowAlt : Brushes.Transparent };
             if (r.ContextMenu != null) b.ContextMenu = r.ContextMenu;
+            if (r.OnDoubleClick != null) b.DoubleTapped += (_, _) => r.OnDoubleClick(b);
             if (r.OnClick != null)
             {
                 b.Cursor = new Cursor(StandardCursorType.Hand);
@@ -426,6 +427,7 @@ public sealed class Table : Border
         public Control[] Cells { get; } = cells;
         public ContextMenu? ContextMenu { get; init; }
         public Action<Control>? OnClick { get; init; }
+        public Action<Control>? OnDoubleClick { get; init; }
         public bool Tall { get; init; }
     }
 

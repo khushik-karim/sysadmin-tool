@@ -117,7 +117,78 @@ public static class DnsClient
 
     static readonly IdnMapping Idn = new();
 
-    public static byte[] BuildQuery(int id, string name, int qtype, bool recursive, bool edns, bool unicastResponse = false)
+    /// <summary>Ответ целиком: флаги (AA, RA, AD), ответ и раздел полномочий.</summary>
+    public sealed record Full(string Status, int Flags, List<Record> Answers, List<Record> Authority, long Ms)
+    {
+        public bool Aa => (Flags & 0x0400) != 0;
+        public bool Ra => (Flags & 0x0080) != 0;
+        public bool Ad => (Flags & 0x0020) != 0;
+    }
+
+    /// <summary>Запрос с выбором рекурсии и бита DNSSEC OK; null — сервер не ответил.</summary>
+    public static Full? Ask(string name, string type, string server, bool recursive = true, bool dnssec = false, int timeoutMs = 2000)
+    {
+        try
+        {
+            var id = Random.Shared.Next(0, 0xFFFF);
+            var packet = BuildQuery(id, name, TypeCodes.GetValueOrDefault(type, 1), recursive, edns: true, dnssecOk: dnssec);
+            var addr = IPAddress.Parse(server.Split('%')[0]);
+            var sw = Stopwatch.StartNew();
+            byte[] resp;
+            using (var udp = new UdpClient(addr.AddressFamily))
+            {
+                udp.Client.ReceiveTimeout = timeoutMs;
+                udp.Send(packet, packet.Length, new IPEndPoint(addr, 53));
+                var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+                while (true)
+                {
+                    var ep = new IPEndPoint(IPAddress.Any, 0);
+                    var r = udp.Receive(ref ep);
+                    if (r.Length >= 2 && BinaryPrimitives.ReadUInt16BigEndian(r) == id) { resp = r; break; }
+                    if (DateTime.UtcNow > deadline) return null;
+                }
+            }
+            var ms = sw.ElapsedMilliseconds;
+            if (resp.Length > 3 && (resp[2] & 0x02) != 0) resp = QueryTcp(packet, addr, timeoutMs, 53);
+            var m = ParseMessage(resp);
+            return new Full(RCodes.GetValueOrDefault(m.Flags & 0xF, $"RCODE {m.Flags & 0xF}"), m.Flags, m.Answers, m.Authority, ms);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Попытка передачи зоны (AXFR по TCP): число полученных записей, 0 — передача закрыта.</summary>
+    public static int Axfr(string zone, string server, int timeoutMs = 3000)
+    {
+        try
+        {
+            var addr = IPAddress.Parse(server);
+            var packet = BuildQuery(Random.Shared.Next(0, 0xFFFF), zone, 252, recursive: false, edns: false);
+            using var tcp = new TcpClient(addr.AddressFamily);
+            if (!tcp.ConnectAsync(addr, 53).Wait(timeoutMs)) return 0;
+            tcp.ReceiveTimeout = timeoutMs;
+            var st = tcp.GetStream();
+            var len = new byte[2];
+            BinaryPrimitives.WriteUInt16BigEndian(len, (ushort)packet.Length);
+            st.Write(len); st.Write(packet);
+            var count = 0; var soas = 0;
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            // Зона идёт несколькими сообщениями и заканчивается повтором SOA.
+            while (soas < 2 && count < 100_000 && DateTime.UtcNow < deadline)
+            {
+                st.ReadExactly(len);
+                var buf = new byte[BinaryPrimitives.ReadUInt16BigEndian(len)];
+                st.ReadExactly(buf);
+                var m = ParseMessage(buf);
+                if ((m.Flags & 0xF) != 0 || m.Answers.Count == 0) break;
+                count += m.Answers.Count;
+                soas += m.Answers.Count(r => r.Type == "SOA");
+            }
+            return soas >= 1 ? count : 0;
+        }
+        catch { return 0; }
+    }
+
+    public static byte[] BuildQuery(int id, string name, int qtype, bool recursive, bool edns, bool unicastResponse = false, bool dnssecOk = false)
     {
         var ms = new MemoryStream();
         void U16(int v) { ms.WriteByte((byte)(v >> 8)); ms.WriteByte((byte)v); }
@@ -137,7 +208,7 @@ public static class DnsClient
         if (edns)
         {
             // EDNS0 OPT: разрешаем UDP-ответы до 4096 байт
-            ms.WriteByte(0); U16(41); U16(4096); U16(0); U16(0); U16(0);
+            ms.WriteByte(0); U16(41); U16(4096); U16(0); U16(dnssecOk ? 0x8000 : 0); U16(0);
         }
         return ms.ToArray();
     }
@@ -179,7 +250,10 @@ public static class DnsClient
     }
 
     /// <summary>Записи ответа из всех секций (для mDNS важны и дополнительные).</summary>
-    public record Message(int Id, int Flags, List<Record> Answers, List<Record> All);
+    public record Message(int Id, int Flags, List<Record> Answers, List<Record> All)
+    {
+        public List<Record> Authority { get; init; } = [];
+    }
 
     public static Message ParseMessage(byte[] b)
     {
@@ -189,6 +263,7 @@ public static class DnsClient
         int qd = r.U16(), an = r.U16(), ns = r.U16(), ar = r.U16();
         for (var i = 0; i < qd; i++) { r.Name(); r.U16(); r.U16(); }
         var answers = new List<Record>();
+        var authority = new List<Record>();
         var all = new List<Record>();
         for (var i = 0; i < an + ns + ar; i++)
         {
@@ -205,8 +280,9 @@ public static class DnsClient
             var rec = new Record(name, ttl, TypeNames.GetValueOrDefault(type, $"TYPE{type}"), data);
             all.Add(rec);
             if (i < an) answers.Add(rec);
+            else if (i < an + ns) authority.Add(rec);
         }
-        return new Message(id, flags, answers, all);
+        return new Message(id, flags, answers, all) { Authority = authority };
     }
 
     static Response Parse(byte[] b, long ms, string server)

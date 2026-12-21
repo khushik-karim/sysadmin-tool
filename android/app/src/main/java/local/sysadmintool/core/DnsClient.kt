@@ -74,12 +74,87 @@ object DnsClient {
             ByteArray(len).also { inp.readFully(it) }
         }
 
-    private fun buildQuery(id: Int, name: String, qtype: Int): ByteArray {
+    /** Ответ целиком: флаги (AA, RA, AD), ответ и раздел полномочий. */
+    data class Full(val status: String, val flags: Int, val answers: List<Record>, val authority: List<Record>, val ms: Long) {
+        val aa get() = flags and 0x0400 != 0
+        val ra get() = flags and 0x0080 != 0
+        val ad get() = flags and 0x0020 != 0
+    }
+
+    /** Запрос с выбором рекурсии и бита DNSSEC OK; null — сервер не ответил. */
+    fun ask(name: String, type: String, server: String, recursive: Boolean = true, dnssec: Boolean = false, timeoutMs: Int = 2000): Full? = try {
+        val id = Random.nextInt(0, 0xFFFF)
+        val packet = buildQuery(id, name, typeCodes[type] ?: 1, recursive, dnssec)
+        val addr = InetAddress.getByName(server)
+        val start = System.nanoTime()
+        var resp = DatagramSocket().use { sock ->
+            sock.soTimeout = timeoutMs
+            sock.send(DatagramPacket(packet, packet.size, addr, 53))
+            val buf = ByteArray(4096)
+            val dp = DatagramPacket(buf, buf.size)
+            while (true) {
+                sock.receive(dp)
+                val r = buf.copyOf(dp.length)
+                if (r.size >= 2 && ((r[0].toInt() and 0xFF) shl 8 or (r[1].toInt() and 0xFF)) == id) return@use r
+            }
+            @Suppress("UNREACHABLE_CODE") ByteArray(0)
+        }
+        val ms = (System.nanoTime() - start) / 1_000_000
+        if (resp.size > 3 && (resp[2].toInt() and 0x02) != 0) resp = queryTcp(packet, addr, timeoutMs)
+        parseFull(resp, ms)
+    } catch (e: Exception) { null }
+
+    /** Попытка передачи зоны (AXFR по TCP): число полученных записей, 0 — передача закрыта. */
+    fun axfr(zone: String, server: String, timeoutMs: Int = 3000): Int = try {
+        val packet = buildQuery(Random.nextInt(0, 0xFFFF), zone, 252, recursive = false, edns = false)
+        Socket().use { s ->
+            s.connect(InetSocketAddress(InetAddress.getByName(server), 53), timeoutMs)
+            s.soTimeout = timeoutMs
+            val out = DataOutputStream(s.getOutputStream())
+            out.writeShort(packet.size); out.write(packet); out.flush()
+            val inp = DataInputStream(s.getInputStream())
+            var count = 0; var soas = 0
+            val deadline = System.currentTimeMillis() + 10_000
+            // Зона идёт несколькими сообщениями и заканчивается повтором SOA.
+            while (soas < 2 && count < 100_000 && System.currentTimeMillis() < deadline) {
+                val buf = ByteArray(inp.readUnsignedShort()).also { inp.readFully(it) }
+                val m = parseFull(buf, 0)
+                if (m.status != "NOERROR" || m.answers.isEmpty()) break
+                count += m.answers.size
+                soas += m.answers.count { it.type == "SOA" }
+            }
+            if (soas >= 1) count else 0
+        }
+    } catch (e: Exception) { 0 }
+
+    private fun parseFull(b: ByteArray, ms: Long): Full {
+        val r = Reader(b)
+        r.u16()
+        val flags = r.u16()
+        val qd = r.u16(); val an = r.u16(); val ns = r.u16(); r.u16()
+        repeat(qd) { r.name(); r.u16(); r.u16() }
+        val answers = mutableListOf<Record>(); val authority = mutableListOf<Record>()
+        for (i in 0 until an + ns) {
+            if (r.pos >= b.size) break
+            val name = r.name()
+            val type = r.u16(); r.u16()
+            val ttl = r.u32()
+            val len = r.u16()
+            val end = r.pos + len
+            val data = try { rdata(r, type, len) } catch (e: Exception) { "<ошибка разбора>" }
+            r.pos = end
+            val rec = Record(name, ttl, typeNames[type] ?: "TYPE$type", data)
+            if (i < an) answers += rec else authority += rec
+        }
+        return Full(rcodes[flags and 0xF] ?: "RCODE ${flags and 0xF}", flags, answers, authority, ms)
+    }
+
+    private fun buildQuery(id: Int, name: String, qtype: Int, recursive: Boolean = true, dnssec: Boolean = false, edns: Boolean = true): ByteArray {
         val bos = ByteArrayOutputStream()
         val out = DataOutputStream(bos)
         out.writeShort(id)
-        out.writeShort(0x0100)          // RD — рекурсивный запрос
-        out.writeShort(1); out.writeShort(0); out.writeShort(0); out.writeShort(1)
+        out.writeShort(if (recursive) 0x0100 else 0)          // RD — рекурсивный запрос
+        out.writeShort(1); out.writeShort(0); out.writeShort(0); out.writeShort(if (edns) 1 else 0)
         for (label in name.trimEnd('.').split('.')) {
             if (label.isEmpty()) continue
             val bytes = java.net.IDN.toASCII(label).toByteArray()
@@ -88,7 +163,7 @@ object DnsClient {
         out.writeByte(0)
         out.writeShort(qtype); out.writeShort(1)
         // EDNS0 OPT: разрешаем UDP-ответы до 4096 байт
-        out.writeByte(0); out.writeShort(41); out.writeShort(4096); out.writeInt(0); out.writeShort(0)
+        if (edns) { out.writeByte(0); out.writeShort(41); out.writeShort(4096); out.writeShort(0); out.writeShort(if (dnssec) 0x8000 else 0); out.writeShort(0) }
         return bos.toByteArray()
     }
 

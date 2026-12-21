@@ -118,6 +118,12 @@ import local.sysadmintool.tools.HttpState
 import local.sysadmintool.tools.IpCalcScreen
 import local.sysadmintool.tools.IpCalcState
 import local.sysadmintool.tools.LanScreen
+import local.sysadmintool.tools.NetMapScreen
+import local.sysadmintool.tools.NetMapState
+import local.sysadmintool.tools.ZoneScreen
+import local.sysadmintool.tools.ZoneState
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Dns
 import local.sysadmintool.tools.LanState
 import local.sysadmintool.tools.MailScreen
 import local.sysadmintool.tools.MailState
@@ -146,6 +152,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     HEATMAP("Тепловая карта Wi-Fi", "Покрытие сети по замерам на плане помещения", Icons.Filled.GridOn, "Сеть"),
     INTERFERENCE("Помехи Wi-Fi", "Соседние сети на вашем канале, провалы сигнала, задержка и потери", Icons.Filled.Sensors, "Сеть"),
     LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
+    NETMAP("Карта сети", "Роутер и устройства по типам", Icons.Filled.AccountTree, "Сеть"),
     DISCOVERY("Сервисы в сети", "Принтеры, Chromecast, AirPlay, NAS: Bonjour и UPnP", Icons.Filled.Cast, "Сеть"),
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
     TRACE("Traceroute", "Маршрут до узла по хопам", Icons.Filled.Route, "Диагностика"),
@@ -156,6 +163,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
     WHOIS("Whois", "Данные о домене, IP или AS", Icons.Filled.Person, "DNS и веб"),
     PROPAGATION("Распространение DNS", "Запись у 21 DNS-сервера в разных странах", Icons.Filled.Public, "DNS и веб"),
+    ZONE("Проверка DNS-зоны", "NS, делегирование, SOA, AXFR, DNSSEC, CAA", Icons.Filled.Dns, "DNS и веб"),
     HTTP("HTTP / SSL", "Ответ, заголовки, тайминги, сертификаты", Icons.Filled.Security, "DNS и веб"),
     CERTS("Сроки сертификатов", "Окончание SSL-сертификатов, предупреждения", Icons.Filled.EventAvailable, "DNS и веб"),
     MAIL("Проверка почты", "MX, SPF, DKIM, DMARC домена", Icons.Filled.MarkEmailRead, "DNS и веб"),
@@ -172,6 +180,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val heatmap = HeatmapState(app, viewModelScope)
     val interference = InterferenceState(app, viewModelScope)
     val lan = LanState(app, viewModelScope)
+    val netmap = NetMapState(lan, viewModelScope)
+    val zone = ZoneState(app, viewModelScope)
     val ping = PingState(viewModelScope)
     val trace = TraceState(viewModelScope)
     val mtr = MtrState(viewModelScope)
@@ -352,6 +362,8 @@ private fun ToolPane(
                 Tool.HEATMAP -> HeatmapScreen(vm.heatmap)
                 Tool.INTERFERENCE -> InterferenceScreen(vm.interference)
                 Tool.LAN -> LanScreen(vm.lan)
+                Tool.NETMAP -> NetMapScreen(vm.netmap)
+                Tool.ZONE -> ZoneScreen(vm.zone)
                 Tool.PING -> PingScreen(vm.ping)
                 Tool.TRACE -> TraceScreen(vm.trace)
                 Tool.MTR -> MtrScreen(vm.mtr)
@@ -433,6 +445,8 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.HEATMAP -> { { vm.heatmap.report() } }
     Tool.INTERFERENCE -> { { vm.interference.report() } }
     Tool.LAN -> { { vm.lan.report() } }
+    Tool.NETMAP -> { { vm.netmap.report() } }
+    Tool.ZONE -> { { vm.zone.report() } }
     Tool.DISCOVERY -> { { vm.discovery.report() } }
     Tool.PING -> { { vm.ping.report() } }
     Tool.TRACE -> { { vm.trace.report() } }

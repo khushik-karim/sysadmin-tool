@@ -76,6 +76,7 @@ public static class ToolList
         new("heatmap", "Тепловая карта Wi-Fi", "Обойдите помещение и отмечайте на плане, где стоите: покрытие сети строится по замерам", MaterialIconKind.Grid, "Сеть", () => new HeatmapTool()),
         new("interference", "Помехи Wi-Fi", "Соседние сети на вашем канале и наблюдение за эфиром: провалы сигнала, обрывы, задержка и потери", MaterialIconKind.AccessPointNetworkOff, "Сеть", () => new InterferenceTool()),
         new("lan", "Сканер LAN / ARP", "Поиск устройств в локальной сети (ping-sweep + ARP-таблица)", MaterialIconKind.Monitor, "Сеть", () => new LanTool()),
+        new("netmap", "Карта сети", "Схема локальной сети: роутер и устройства по типам", MaterialIconKind.SitemapOutline, "Сеть", () => new NetMapTool()),
         new("discovery", "Сервисы в сети", "Принтеры, AirPlay, Chromecast, NAS, умный дом и другие сервисы: Bonjour (mDNS) и UPnP (SSDP)", MaterialIconKind.Cast, "Сеть", () => new DiscoveryTool()),
         new("ping", "Ping", "Проверка доступности узла, задержки, потерь и джиттера", MaterialIconKind.Pulse, "Диагностика", () => new PingTool()),
         new("traceroute", "Traceroute", "Маршрут пакетов до узла по хопам", MaterialIconKind.Routes, "Диагностика", () => new TraceTool()),
@@ -86,6 +87,7 @@ public static class ToolList
         new("dns", "DNS Lookup", "Запросы DNS-записей и сравнение публичных резолверов", MaterialIconKind.Web, "DNS и веб", () => new DnsTool()),
         new("whois", "Whois", "Регистрационные данные домена, IP-адреса или AS", MaterialIconKind.CardAccountDetails, "DNS и веб", () => new WhoisTool()),
         new("propagation", "Распространение DNS", $"Одна запись у {PublicResolvers.All.Length} публичных DNS-серверов в разных странах: обновилась ли она везде", MaterialIconKind.Earth, "DNS и веб", () => new PropagationTool()),
+        new("zone", "Проверка DNS-зоны", "Серверы имён, делегирование, SOA, передача зоны, DNSSEC и CAA", MaterialIconKind.Dns, "DNS и веб", () => new ZoneTool()),
         new("http", "HTTP / SSL", "Код ответа, заголовки, тайминги запроса и цепочка SSL-сертификатов", MaterialIconKind.ShieldLock, "DNS и веб", () => new HttpTool()),
         new("certs", "Сроки сертификатов", "Список сайтов и серверов с датой окончания SSL-сертификатов и предупреждениями за 30, 14 и 7 дней", MaterialIconKind.CalendarClock, "DNS и веб", () => new CertsTool()),
         new("mail", "Проверка почты", "MX, SPF, DKIM и DMARC почтового домена с подсказками по исправлению", MaterialIconKind.EmailCheck, "DNS и веб", () => new MailTool()),
@@ -283,7 +285,7 @@ public sealed class MainWindow : Window
         if (TypeCache.TryGetValue(t.Id, out var ty)) return ty;
         ty = t.Id switch
         {
-            "overview" => typeof(OverviewTool), "wifi" => typeof(WifiTool), "lan" => typeof(LanTool), "discovery" => typeof(DiscoveryTool),
+            "overview" => typeof(OverviewTool), "wifi" => typeof(WifiTool), "lan" => typeof(LanTool), "netmap" => typeof(NetMapTool), "zone" => typeof(ZoneTool), "discovery" => typeof(DiscoveryTool),
             "ping" => typeof(PingTool), "traceroute" => typeof(TraceTool), "mtr" => typeof(MtrTool), "speedtest" => typeof(SpeedTestTool),
             "monitor" => typeof(MonitorTool), "portscan" => typeof(PortScanTool), "dns" => typeof(DnsTool), "whois" => typeof(WhoisTool),
             "propagation" => typeof(PropagationTool), "http" => typeof(HttpTool), "certs" => typeof(CertsTool), "mail" => typeof(MailTool),
