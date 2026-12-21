@@ -143,7 +143,9 @@ public static class ToolRouter
     static void OpenSsh(string ip)
     {
         // Адрес уходит в командную строку cmd.exe: пропускаем только IP или имя узла, без &, |, пробелов и т. п.
-        if (!System.Text.RegularExpressions.Regex.IsMatch(ip, @"^[A-Za-z0-9][A-Za-z0-9.:%_-]*$"))
+        // «%» — только как числовой номер интерфейса IPv6 (fe80::1%12), иначе cmd подставит %ПЕРЕМЕННУЮ%;
+        // \z вместо $, чтобы не пропустить перевод строки в конце.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(ip, @"^(?!-)[A-Za-z0-9.:_-]+(%[0-9]+)?\z"))
         {
             MainWindow.Instance?.Toast("Некорректный адрес для SSH");
             return;
