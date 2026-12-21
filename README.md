@@ -65,11 +65,17 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/mac-dnsbl.png" alt="Спам-списки: проверка домена gmail.com и его адресов по чёрным спискам"></td>
+    <td><img src="docs/screenshots/mac-interference.png" alt="Помехи Wi-Fi: соседние сети на канале и двухминутное наблюдение за эфиром"></td>
   </tr>
   <tr>
     <td align="center">Спам-списки</td>
+    <td align="center">Помехи Wi-Fi</td>
   </tr>
 </table>
+
+Любой результат можно сохранить как отчёт в PDF или HTML, с карточками, таблицами и графиками:
+
+<img src="docs/screenshots/mac-report.png" width="450" alt="PDF-отчёт Ping: карточки с итогами, график задержки и выводы">
 
 ### Android
 
@@ -112,7 +118,7 @@
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/win-http.png" alt="HTTP / SSL: статус, тайминги и цепочка сертификатов github.com"></td>
+    <td><img src="docs/screenshots/win-http.png" alt="HTTP / SSL: статус, тайминги и цепочка сертификатов microsoft.com"></td>
     <td><img src="docs/screenshots/win-mail.png" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
   </tr>
   <tr>
