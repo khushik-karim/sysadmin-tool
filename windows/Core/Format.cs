@@ -49,7 +49,7 @@ public static class Validator
         if (i >= 0) h = h[(i + 3)..];
         if (!h.StartsWith('[')) { var slash = h.IndexOf('/'); if (slash >= 0) h = h[..slash]; }
         h = h.Trim('[', ']');
-        if (h.Length == 0 || h.Length > 253 || h.Any(char.IsWhiteSpace)) return null;
+        if (h.Length == 0 || h.Length > 253 || h[0] == '-' || h.Any(char.IsWhiteSpace)) return null;
         if (IPAddress.TryParse(h, out _)) return h;
         // хост:порт → хост
         if (h.Count(c => c == ':') == 1) h = h[..h.IndexOf(':')];

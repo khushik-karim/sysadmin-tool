@@ -196,6 +196,7 @@ struct ContentView: View {
             monitor.newKind = .ping
             monitor.newAddress = r.host
             monitor.newComment = ""
+            monitor.newGroup = ""
             monitor.add()
             selection = .monitor
         case .certs:

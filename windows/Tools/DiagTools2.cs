@@ -289,6 +289,9 @@ public sealed class MonitorTool : ToolView
         public int Port;
         /// <summary>Комментарий пользователя (null — не задан).</summary>
         public string? Comment;
+        /// <summary>Группа, например «Камеры» (null — без группы).</summary>
+        public string? Group;
+        public static string? CleanGroup(string? s) => Clean(s) is { } g ? g.Length > MaxGroup ? g[..MaxGroup].Trim() : g : null;
         public string Label => Kind == Kind.Tcp ? $"{Address}:{Port}" : Address;
         /// <summary>Адрес с комментарием — для уведомлений.</summary>
         public string FullLabel => Comment is { } c ? $"{Label} ({c})" : Label;
@@ -300,8 +303,40 @@ public sealed class MonitorTool : ToolView
         public static string Title(Kind k) => k switch { Kind.Ping => "Ping", Kind.Tcp => "TCP-порт", _ => "HTTP(S)" };
     }
 
+    public enum Mark
+    {
+        None,
+        /// <summary>Узел поднялся, пока его не проверяли: точное время неизвестно.</summary>
+        Approx,
+        /// <summary>Узел убрали из списка или сменили ему адрес.</summary>
+        Stopped,
+    }
+
+    /// <summary>Запись журнала: одно падение узла.</summary>
+    public sealed class Outage
+    {
+        public string TargetId = "", Label = "", Reason = "";
+        public string? Comment;
+        public DateTime Start;
+        public DateTime? End;
+        public Mark Mark;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string DurationText
+        {
+            get
+            {
+                var d = Fmt.Duration((End ?? DateTime.Now) - Start);
+                return Mark == Mark.Approx ? $"не более {d}" : d;
+            }
+        }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string EndText => End is not { } e ? "ещё недоступен" : Mark == Mark.Stopped ? "наблюдение прекращено" : Fmt.DateTimeShort(e);
+    }
+
     sealed class Status
     {
+        public DateTime FailSince = DateTime.Now; // первая неудача в текущей серии
+        public DateTime? LastCheck;
         public bool? Up;
         public double? LastMs;
         public string? LastError;
@@ -314,19 +349,25 @@ public sealed class MonitorTool : ToolView
 
     const int FailThreshold = 2;
     const int MaxComment = 200;
+    const int MaxGroup = 60;
+    const int MaxOutages = 500;
     static readonly int[] Intervals = [10, 30, 60, 300];
 
     readonly List<Target> _targets;
+    readonly List<Outage> _outages = Prefs.List<Outage>("monitor.log");
+    readonly TextBlock _logText = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly Dictionary<string, Status> _status = new();
     readonly ComboBox _kind;
     readonly TextBox _address = Ui.Field("адрес или имя");
     readonly TextBox _port = Ui.Field("порт", "443", 80);
-    readonly TextBox _comment = Ui.Field("комментарий", "", 190, mono: false);
+    readonly TextBox _comment = Ui.Field("комментарий", "", 160, mono: false);
+    readonly TextBox _group = Ui.Field("группа", "", 120, mono: false);
+    readonly Button _groupPick;
     readonly Ui.RunButton _run;
     readonly StatCard _count = new("Узлов"), _up = new("Доступны"), _down = new("Недоступны"), _state = new("Состояние");
     readonly TextBlock _last = Ui.Caption("");
-    readonly Table _table = new(["", "Узел", "Ответ", "Доступность", "В состоянии", "История", ""],
-        ["16", "*", "110", "100", "100", "130", "62"], "Добавьте узлы для проверки");
+    readonly Table _table = new(["", "Узел", "Комментарий", "Ответ", "Доступность", "В состоянии", "История", ""],
+        ["16", "1.2*", "*", "95", "85", "85", "100", "62"], "Добавьте узлы для проверки");
     int _interval;
     bool _notify;
     CancellationTokenSource? _cts;
@@ -349,13 +390,27 @@ public sealed class MonitorTool : ToolView
         _address.OnEnter(Add);
         _comment.OnEnter(Add);
         _comment.MaxLength = MaxComment;
+        _group.OnEnter(Add);
+        _group.MaxLength = MaxGroup;
+        _groupPick = GroupPicker(_group);
+        var list = Ui.Button("Список", () => { }, MaterialIconKind.FormatListBulleted);
+        ToolTip.SetTip(list, "Загрузить узлы из CSV или сохранить список для другого компьютера, телефона или Excel");
+        var import = new MenuItem { Header = "Импорт из файла…" };
+        import.Click += (_, _) => ImportList();
+        var export = new MenuItem { Header = "Экспорт в файл…" };
+        export.Click += (_, _) => ExportList();
+        list.Flyout = new MenuFlyout { Items = { import, export } };
         _run = new Ui.RunButton("Начать мониторинг", "Стоп", Start, Stop);
         var intervalIdx = Math.Max(0, Array.IndexOf(Intervals, _interval));
+        UpdateLogButton();
+        var log = new Button { Content = Ui.H(6, Ui.Icon(MaterialIconKind.History, 16), _logText), VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(log, "Журнал падений: когда узел упал, сколько лежал и почему");
+        log.Click += (_, _) => ShowLog();
         var top = Ui.V(12,
-            Ui.Row(8, _address, _kind, _port, _comment, Ui.Button("Добавить", Add, MaterialIconKind.Plus)),
+            Ui.Row(8, _address, _kind, _port, _comment, Ui.H(2, _group, _groupPick), Ui.Button("Добавить", Add, MaterialIconKind.Plus)),
             Ui.Row(12, Ui.H(14, _run,
                     Ui.H(6, Ui.Caption("Интервал"), Ui.Combo(["10 с", "30 с", "1 мин", "5 мин"], intervalIdx, i => { _interval = Intervals[i]; Prefs.SetLong("monitor.interval", _interval); }, 100)),
-                    Ui.Check("Уведомления", _notify, v => { _notify = v; Prefs.SetBool("monitor.notify", v); })),
+                    Ui.Check("Уведомления", _notify, v => { _notify = v; Prefs.SetBool("monitor.notify", v); }), log, list),
                 _last),
             Ui.Columns(8, _count, _up, _down, _state));
         top.Margin = new Thickness(0, 0, 0, 12);
@@ -380,6 +435,7 @@ public sealed class MonitorTool : ToolView
         _kind.SelectedIndex = 0;
         _address.Text = host;
         _comment.Text = "";
+        _group.Text = "";
         Add();
     }
 
@@ -388,10 +444,9 @@ public sealed class MonitorTool : ToolView
         var a = (_address.Text ?? "").Trim();
         if (a.Length == 0) return;
         var kind = (Kind)_kind.SelectedIndex;
-        if (kind != Kind.Http && Validator.Host(a) == null) { Toast($"Некорректный адрес: {a}"); return; }
         var port = int.TryParse(_port.Text, out var p) ? p : 0;
-        if (kind == Kind.Tcp && port is < 1 or > 65535) { Toast("Порт от 1 до 65535"); return; }
-        var t = new Target { Kind = kind, Address = kind == Kind.Http ? a : Validator.Host(a)!, Port = kind == Kind.Tcp ? port : 0, Comment = Target.Clean(_comment.Text) };
+        if (Problem(kind, a, port) is { } problem) { Toast(problem); return; }
+        var t = new Target { Kind = kind, Address = kind == Kind.Http ? a : Validator.Host(a)!, Port = kind == Kind.Tcp ? port : 0, Comment = Target.Clean(_comment.Text), Group = CanonicalGroup(_group.Text) };
         _targets.Add(t);
         Save();
         _address.Text = "";
@@ -400,39 +455,292 @@ public sealed class MonitorTool : ToolView
         if (_cts != null) _ = Probe(t);
     }
 
-    void EditComment(Target t)
+    /// <summary>Текст ошибки или null, если узел можно проверять.</summary>
+    public static string? Problem(Kind kind, string address, int port) =>
+        address.Length == 0 ? "Введите адрес" :
+        (kind == Kind.Http ? address.Any(char.IsWhiteSpace) : Validator.Host(address) == null) ? $"Некорректный адрес: {address}" :
+        kind == Kind.Tcp && port is < 1 or > 65535 ? "Порт от 1 до 65535" : null;
+
+    // ---------- Группы ----------
+
+    bool HasGroups => _targets.Any(t => t.Group != null);
+
+    List<string> Groups => _targets.Select(t => t.Group).OfType<string>().Distinct()
+        .OrderBy(g => g, StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("ru-RU"), true)).ToList();
+
+    /// <summary>Группы по алфавиту, узлы без группы — в конце.</summary>
+    List<(string? Group, List<Target> Items)> Sections()
     {
-        var text = Ui.Field("например, сервер 1С, отвечает Иванов", t.Comment ?? "", mono: false);
-        text.MaxLength = MaxComment;
-        var w = new Window
+        var r = Groups.Select(g => ((string?)g, _targets.Where(t => t.Group == g).ToList())).ToList();
+        var rest = _targets.Where(t => t.Group == null).ToList();
+        if (rest.Count > 0) r.Add((null, rest));
+        return r;
+    }
+
+    /// <summary>«камеры» и «Камеры» — одна группа: берём уже принятое написание.</summary>
+    string? CanonicalGroup(string? s) =>
+        Target.CleanGroup(s) is not { } g ? null : _targets.Select(t => t.Group).FirstOrDefault(x => string.Equals(x, g, StringComparison.CurrentCultureIgnoreCase)) ?? g;
+
+    void SetGroup(Target t, string? group)
+    {
+        t.Group = CanonicalGroup(group);
+        Save();
+        Render();
+    }
+
+    /// <summary>Кнопка рядом с полем: выбрать из существующих групп.</summary>
+    Button GroupPicker(TextBox field)
+    {
+        var b = new Button { Content = Ui.Icon(MaterialIconKind.FolderOutline, 16, Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(5), IsVisible = HasGroups };
+        ToolTip.SetTip(b, "Выбрать группу");
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
         {
-            Title = "Комментарий к узлу", Width = 480, SizeToContent = SizeToContent.Height, CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = new SolidColorBrush(Color.Parse("#15191E")),
+            menu.Items.Clear();
+            foreach (var g in Groups.Prepend(""))
+            {
+                var mi = new MenuItem { Header = new TextBlock { Text = g.Length > 0 ? g : "Без группы" } };
+                mi.Click += (_, _) => field.Text = g;
+                menu.Items.Add(mi);
+            }
         };
+        b.Flyout = menu;
+        return b;
+    }
+
+    ContextMenu NodeMenu(Target t)
+    {
+        MenuItem Item(string text, Action act, bool enabled = true)
+        {
+            var mi = new MenuItem { Header = new TextBlock { Text = text }, IsEnabled = enabled };
+            mi.Click += (_, e) => { e.Handled = true; act(); };
+            return mi;
+        }
+        var m = new ContextMenu();
+        m.Items.Add(Item("Изменить…", () => Edit(t)));
+        if (HasGroups)
+        {
+            var sub = new MenuItem { Header = "Группа" };
+            foreach (var g in Groups) sub.Items.Add(Item(g, () => SetGroup(t, g), t.Group != g));
+            sub.Items.Add(new Separator());
+            sub.Items.Add(Item("Без группы", () => SetGroup(t, null), t.Group != null));
+            m.Items.Add(sub);
+        }
+        m.Items.Add(Item("Скопировать адрес", () => Ui.Copy(this, t.Label)));
+        m.Items.Add(new Separator());
+        m.Items.Add(Item("Убрать", () => Remove(t)));
+        return m;
+    }
+
+    // ---------- Импорт и экспорт списка ----------
+
+    static readonly Avalonia.Platform.Storage.FilePickerFileType CsvType = new("Список узлов (CSV, текст)") { Patterns = ["*.csv", "*.txt"] };
+
+    async void ImportList()
+    {
+        if (TopLevel.GetTopLevel(this) is not { } top) return;
+        try
+        {
+            var files = await top.StorageProvider.OpenFilePickerAsync(new() { Title = "Список узлов", AllowMultiple = false, FileTypeFilter = [CsvType, new("Все файлы") { Patterns = ["*"] }] });
+            if (files.Count == 0) return;
+            await using var st = await files[0].OpenReadAsync();
+            var buf = new MemoryStream();
+            var chunk = new byte[81920];
+            for (int n; (n = await st.ReadAsync(chunk)) > 0 && buf.Length <= MonitorList.MaxBytes;) buf.Write(chunk, 0, n);
+            var (rows, errors) = MonitorList.Parse(buf.ToArray());
+            Notice(Merge(rows, errors));
+        }
+        catch (Exception e) { Notice($"Не удалось прочитать файл: {e.Message}"); }
+    }
+
+    async void ExportList()
+    {
+        if (_targets.Count == 0) { Toast("Список узлов пуст"); return; }
+        if (TopLevel.GetTopLevel(this) is not { } top) return;
+        try
+        {
+            var file = await top.StorageProvider.SaveFilePickerAsync(new() { Title = "Сохранить список узлов", SuggestedFileName = "Узлы мониторинга.csv", DefaultExtension = "csv", FileTypeChoices = [new("CSV") { Patterns = ["*.csv"] }] });
+            if (file == null) return;
+            var data = MonitorList.Export(Sections().SelectMany(s => s.Items).Select(t => new MonitorList.Row(t.Kind, t.Address, t.Port, t.Comment, t.Group)));
+            await using var st = await file.OpenWriteAsync();
+            st.SetLength(0);
+            await st.WriteAsync(data);
+            Toast($"Сохранено: {file.Name}");
+        }
+        catch (Exception e) { Notice($"Не удалось сохранить файл: {e.Message}"); }
+    }
+
+    /// <summary>Добавляет новые узлы; у тех, что уже есть, обновляет комментарий и группу, если они заданы в файле.</summary>
+    string Merge(List<MonitorList.Row> rows, List<string> errors)
+    {
+        int updated = 0, same = 0;
+        var added = new List<Target>();
+        foreach (var r in rows)
+        {
+            var group = CanonicalGroup(r.Group);
+            if (_targets.Find(t => t.Kind == r.Kind && t.Port == r.Port && string.Equals(t.Address, r.Address, StringComparison.OrdinalIgnoreCase)) is { } old)
+            {
+                var (c, g) = (r.Comment ?? old.Comment, group ?? old.Group);
+                if (c == old.Comment && g == old.Group) { same++; continue; }
+                (old.Comment, old.Group) = (c, g);
+                updated++;
+                continue;
+            }
+            var n = new Target { Kind = r.Kind, Address = r.Address, Port = r.Port, Comment = r.Comment, Group = group };
+            _targets.Add(n);
+            added.Add(n);
+        }
+        Save();
+        Render();
+        if (_cts != null) foreach (var t in added) _ = Probe(t);
+        return MonitorList.Summary(added.Count, updated, same, errors);
+    }
+
+    void Notice(string text)
+    {
+        var w = Dialog("Список узлов", 460);
+        w.SizeToContent = SizeToContent.Height;
+        w.CanResize = false;
+        var ok = Ui.Button("OK", () => w.Close(), accent: true);
+        ok.HorizontalAlignment = HorizontalAlignment.Right;
+        w.Content = Ui.V(14, Ui.Text(text, 13, wrap: true), ok).Also(v => v.Margin = new Thickness(18));
+        ShowDialog(w);
+    }
+
+    static Window Dialog(string title, double width) => new()
+    {
+        Title = title, Width = width, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        Background = new SolidColorBrush(Color.Parse("#15191E")),
+    };
+
+    void ShowDialog(Window w)
+    {
+        if ((TopLevel.GetTopLevel(this) as Window ?? MainWindow.Instance) is { } o) w.ShowDialog(o); else w.Show();
+    }
+
+    /// <summary>Правка узла: тип, адрес, порт и комментарий. При смене адреса статистика начинается заново.</summary>
+    void Edit(Target t)
+    {
+        var address = Ui.Field("адрес или имя", t.Address);
+        var port = Ui.Field("порт", t.Port > 0 ? t.Port.ToString() : "443", 90);
+        port.HorizontalAlignment = HorizontalAlignment.Left;
+        var comment = Ui.Field("например, сервер 1С, отвечает Иванов", t.Comment ?? "", mono: false);
+        comment.MaxLength = MaxComment;
+        var group = Ui.Field("например, Камеры или Филиал 2", t.Group ?? "", mono: false);
+        group.MaxLength = MaxGroup;
+        var error = Ui.Text("", 13, Ui.Red, wrap: true);
+        error.IsVisible = false;
+        Control Line(string key, Control c) => new Grid
+        {
+            ColumnDefinitions = new("110,*"),
+            Children = { Ui.Text(key, 13, Ui.Secondary).Also(x => x.VerticalAlignment = VerticalAlignment.Center), c.Also(x => Grid.SetColumn(x, 1)) },
+        };
+        var portLine = Line("Порт", port);
+        portLine.IsVisible = t.Kind == Kind.Tcp;
+        var kindBox = Ui.Combo(["Ping", "TCP-порт", "HTTP(S)"], (int)t.Kind, i => portLine.IsVisible = i == (int)Kind.Tcp, 150);
+        kindBox.HorizontalAlignment = HorizontalAlignment.Left;
+        var w = Dialog("Узел", 520);
+        w.SizeToContent = SizeToContent.Height;
+        w.CanResize = false;
         void Apply()
         {
-            t.Comment = Target.Clean(text.Text);
+            var kind = (Kind)kindBox.SelectedIndex;
+            var a = (address.Text ?? "").Trim();
+            var p = kind != Kind.Tcp ? 0 : int.TryParse(port.Text, out var n) ? n : 0;
+            if (Problem(kind, a, p) is { } problem) { error.Text = problem; error.IsVisible = true; return; }
+            if (kind != Kind.Http) a = Validator.Host(a)!;
+            t.Comment = Target.Clean(comment.Text);
+            t.Group = CanonicalGroup(group.Text);
+            if (kind != t.Kind || a != t.Address || p != t.Port)
+            {
+                (t.Kind, t.Address, t.Port) = (kind, a, p);
+                _status.Remove(t.Id);
+                CloseOutage(t.Id, Mark.Stopped);
+                if (_cts != null && _targets.Contains(t)) _ = Probe(t);
+            }
             Save();
             Render();
             w.Close();
         }
-        text.OnEnter(Apply);
+        address.OnEnter(Apply);
+        port.OnEnter(Apply);
+        comment.OnEnter(Apply);
+        group.OnEnter(Apply);
         var buttons = Ui.H(8, Ui.Button("Отмена", () => w.Close()), Ui.Button("Сохранить", Apply, accent: true));
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         w.Content = Ui.V(10,
-            Ui.Headline("Комментарий к узлу"),
-            Ui.Text($"{t.Label} · {Target.Title(t.Kind)}", 13, Ui.Secondary, mono: true),
-            text,
-            Ui.Caption("Виден в списке, в уведомлениях и в отчётах. Пустое поле убирает комментарий."),
+            Ui.Headline("Узел"),
+            Line("Проверка", kindBox), Line("Адрес", address), portLine, Line("Комментарий", comment), Line("Группа", Ui.Row(4, group, GroupPicker(group))),
+            error,
+            Ui.Caption("Комментарий виден в списке, в уведомлениях и в отчётах. При смене адреса, порта или типа статистика узла начинается заново."),
             buttons).Also(v => v.Margin = new Thickness(18));
-        w.Opened += (_, _) => text.Focus();
-        if ((TopLevel.GetTopLevel(this) as Window ?? MainWindow.Instance) is { } o) w.ShowDialog(o); else w.Show();
+        ShowDialog(w);
+    }
+
+    // ---------- Журнал падений ----------
+
+    void OpenOutage(Target t, DateTime since, string reason)
+    {
+        // Запись могла остаться с прошлого запуска: узел всё это время лежал.
+        if (_outages.Any(o => o.TargetId == t.Id && o.End == null)) return;
+        _outages.Add(new Outage { TargetId = t.Id, Label = t.Label, Comment = t.Comment, Reason = reason, Start = since });
+        if (_outages.Count > MaxOutages) _outages.RemoveRange(0, _outages.Count - MaxOutages);
+        SaveLog();
+    }
+
+    void CloseOutage(string id, Mark mark)
+    {
+        if (_outages.FindLast(o => o.TargetId == id && o.End == null) is not { } o) return;
+        o.End = DateTime.Now;
+        o.Mark = mark;
+        SaveLog();
+    }
+
+    void SaveLog()
+    {
+        Prefs.SetList("monitor.log", _outages);
+        UpdateLogButton();
+    }
+
+    void UpdateLogButton() => _logText.Text = $"Журнал ({_outages.Count})";
+
+    void ShowLog()
+    {
+        var w = Dialog("Журнал падений", 900);
+        w.Height = 520;
+        var table = new Table(["", "Узел", "Причина", "Начало", "Конец", "Длительность"], ["16", "*", "150", "110", "160", "150"], "Падений не было");
+        void Fill() => table.SetRows(_outages.AsEnumerable().Reverse().Select(o => new Table.Row(
+            Ui.Text("●", 12, o.End == null ? Ui.Red : Ui.Secondary),
+            Table.Cell2(o.Label, o.Comment ?? "", mono: true).Also(c => { if (o.Comment != null) ToolTip.SetTip(c, o.Comment); }),
+            Table.Cell(o.Reason).Also(c => ToolTip.SetTip(c, o.Reason)),
+            Table.Cell(Fmt.DateTimeShort(o.Start)),
+            Table.Cell(o.EndText, o.End == null ? Ui.Red : null),
+            Table.Cell(o.DurationText)) { Tall = true }));
+        Fill();
+        var sure = false;
+        var clearText = new TextBlock { Text = "Очистить журнал" };
+        var clear = new Button { Content = clearText, VerticalAlignment = VerticalAlignment.Center };
+        clear.Click += (_, _) =>
+        {
+            if (!sure) { sure = true; clearText.Text = "Точно очистить?"; return; }
+            sure = false;
+            clearText.Text = "Очистить журнал";
+            _outages.RemoveAll(o => o.End != null); // незавершённые падения остаются
+            SaveLog();
+            Fill();
+        };
+        var head = Ui.Row(10, Ui.Caption($"Падение записывается после {FailThreshold} неудачных проверок подряд; начало — время первой из них. «Не более» — узел поднялся, пока мониторинг не работал. Хранятся последние {MaxOutages} записей."), clear);
+        head.Margin = new Thickness(0, 0, 0, 10);
+        DockPanel.SetDock(head, Dock.Top);
+        w.Content = new DockPanel { Margin = new Thickness(16), Children = { head, table } };
+        ShowDialog(w);
     }
 
     void Remove(Target t)
     {
         _targets.Remove(t);
         _status.Remove(t.Id);
+        CloseOutage(t.Id, Mark.Stopped);
         Save();
         Render();
     }
@@ -449,7 +757,7 @@ public sealed class MonitorTool : ToolView
             while (!cts.IsCancellationRequested)
             {
                 await Task.WhenAll(_targets.ToList().Select(Probe));
-                _last.Text = $"последняя проверка {Fmt.Time(DateTime.Now)}";
+                _last.Text = $"проверено {Fmt.Time(DateTime.Now)}";
                 await Task.Delay(TimeSpan.FromSeconds(_interval), cts.Token);
             }
         }
@@ -514,10 +822,15 @@ public sealed class MonitorTool : ToolView
 
     async Task Probe(Target t)
     {
-        var (ms, err) = await Task.Run(() => Check(t));
-        if (!_targets.Contains(t)) return;
+        // Проверяем копию: адрес могут изменить, пока идёт проверка, — тогда результат уже не нужен.
+        var c = new Target { Kind = t.Kind, Address = t.Address, Port = t.Port };
+        var (ms, err) = await Task.Run(() => Check(c));
+        if (!_targets.Contains(t) || t.Kind != c.Kind || t.Address != c.Address || t.Port != c.Port) return;
         if (!_status.TryGetValue(t.Id, out var s)) _status[t.Id] = s = new Status();
         var now = DateTime.Now;
+        // Был ли перерыв в проверках (перезапуск, пауза, сон компьютера).
+        var gap = s.LastCheck is not { } lc || (now - lc).TotalSeconds > _interval * 2 + 60;
+        s.LastCheck = now;
         s.Checks++;
         s.History.Add(ms);
         if (s.History.Count > 40) s.History.RemoveAt(0);
@@ -525,6 +838,7 @@ public sealed class MonitorTool : ToolView
         if (ms != null)
         {
             s.Successes++; s.FailStreak = 0;
+            CloseOutage(t.Id, gap ? Mark.Approx : Mark.None);
             if (s.Up != true)
             {
                 if (s.AlertedDown && _notify) Notifier.Send($"Снова доступен: {t.FullLabel}", $"Был недоступен {Fmt.Duration(now - s.Since)}");
@@ -534,10 +848,12 @@ public sealed class MonitorTool : ToolView
         else
         {
             s.FailStreak++;
+            if (s.FailStreak == 1) s.FailSince = now;
             if (s.Up == null || (s.Up == true && s.FailStreak >= FailThreshold)) { s.Up = false; s.Since = now; }
             if (s.Up == false && !s.AlertedDown && s.FailStreak >= FailThreshold)
             {
                 s.AlertedDown = true;
+                OpenOutage(t, s.FailSince, err ?? "нет ответа");
                 if (_notify) Notifier.Send($"Недоступен: {t.FullLabel}", err ?? "нет ответа");
             }
         }
@@ -552,28 +868,40 @@ public sealed class MonitorTool : ToolView
         _up.Set(up.ToString(), up > 0 ? Ui.Green : null);
         _down.Set(down.ToString(), down > 0 ? Ui.Red : null);
         _state.Set(_cts != null ? "идёт" : "остановлен", _cts != null ? Ui.Green : Ui.Secondary);
+        _groupPick.IsVisible = HasGroups;
         var now = DateTime.Now;
-        _table.SetRows(_targets.Select(t =>
+        Table.Row Node(Target t)
         {
             var s = _status.GetValueOrDefault(t.Id);
             var dot = Ui.Text("●", 12, s?.Up == true ? Ui.Green : s?.Up == false ? Ui.Red : Ui.Secondary);
-            var bars = new HistoryBars { Capacity = 30, Width = 120, Height = 16 };
+            var bars = new HistoryBars { Capacity = 25, Width = 100, Height = 16 };
             bars.Set(s?.History ?? []);
             var del = new Button { Content = Ui.Icon(MaterialIconKind.TrashCanOutline, 15, Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(4) };
             ToolTip.SetTip(del, "Убрать из списка");
             del.Click += (_, _) => Remove(t);
             var edit = new Button { Content = Ui.Icon(MaterialIconKind.Pencil, 15, Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(4) };
-            ToolTip.SetTip(edit, "Комментарий");
-            edit.Click += (_, _) => EditComment(t);
-            var node = Table.Cell2(t.Label, t.Comment is { } c ? $"{Target.Title(t.Kind)} · {c}" : Target.Title(t.Kind), mono: true);
-            if (t.Comment != null) ToolTip.SetTip(node, t.Comment);
+            ToolTip.SetTip(edit, "Изменить");
+            edit.Click += (_, _) => Edit(t);
+            var node = Table.Cell2(t.Label, Target.Title(t.Kind), mono: true);
+            ToolTip.SetTip(node, t.Label);
+            var comment = Ui.Text(t.Comment ?? "—", 13, t.Comment == null ? Ui.Secondary : null, wrap: true);
+            comment.MaxLines = 2;
+            comment.TextTrimming = TextTrimming.CharacterEllipsis;
+            if (t.Comment != null) ToolTip.SetTip(comment, t.Comment);
             return new Table.Row(dot,
-                node,
+                node, comment,
                 Table.Cell(s?.LastMs is { } ms ? Fmt.Ms(ms) : s?.LastError ?? "—", s?.LastError != null ? Ui.Red : null),
                 Table.Cell(s?.Uptime is { } u ? $"{u.F(1)}%" : "—", mono: true),
                 Table.Cell(s?.Up != null ? Fmt.Duration(now - s.Since) : "—", Ui.Secondary),
-                bars, Ui.H(2, edit, del)) { Tall = true, OnDoubleClick = _ => EditComment(t) };
-        }));
+                bars, Ui.H(2, edit, del)) { Tall = true, OnDoubleClick = _ => Edit(t), ContextMenu = NodeMenu(t) };
+        }
+        Table.Row GroupRow(string? group, List<Target> items)
+        {
+            var ups = items.Select(t => _status.GetValueOrDefault(t.Id)?.Up).ToList();
+            var text = ups.All(u => u == null) ? $"узлов: {items.Count}" : $"доступны {ups.Count(u => u == true)} из {items.Count}";
+            return new Table.Row(Ui.H(8, Ui.Text(group ?? "Без группы", 13, null, FontWeight.SemiBold), Ui.Text(text, 12, ups.Contains(false) ? Ui.Red : Ui.Secondary))) { Header = true };
+        }
+        _table.SetRows(HasGroups ? Sections().SelectMany(g => g.Items.Select(Node).Prepend(GroupRow(g.Group, g.Items))) : _targets.Select(Node));
     }
 
     public override RichReport? Rich()
@@ -584,12 +912,14 @@ public sealed class MonitorTool : ToolView
         var down = _targets.Count(t => _status.GetValueOrDefault(t.Id)?.Up == false);
         r.Metrics(new RMetric("Узлов", $"{_targets.Count}"), new RMetric("Доступны", $"{up}", RTone.Good), new RMetric("Недоступны", $"{down}", down > 0 ? RTone.Bad : RTone.Muted));
         var withComments = _targets.Any(t => t.Comment != null);
-        string[] head = [.. withComments ? new[] { "Узел", "Комментарий" } : ["Узел"], "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"];
-        r.Table(head, _targets.Select(t =>
+        var withGroups = HasGroups;
+        string[] head = [.. withGroups ? new[] { "Группа" } : [], .. withComments ? new[] { "Узел", "Комментарий" } : ["Узел"], "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"];
+        r.Table(head, (withGroups ? Sections().SelectMany(g => g.Items) : _targets).Select(t =>
         {
             var s = _status.GetValueOrDefault(t.Id);
             var (state, tone) = s?.Up switch { true => ("доступен", RTone.Good), false => ("недоступен", RTone.Bad), _ => ("не проверен", RTone.Muted) };
             RCell[] node = withComments ? [R.C(t.Label, mono: true), R.C(t.Comment ?? "")] : [R.C(t.Label, mono: true)];
+            if (withGroups) node = [R.C(t.Group ?? "—"), .. node];
             return node.Concat(new[]
             {
                 R.C(Target.Title(t.Kind)), R.C(state, tone), R.C(s?.LastMs is { } m ? R.Ms(m) : s?.LastError ?? "—"),
@@ -597,6 +927,15 @@ public sealed class MonitorTool : ToolView
                 R.C(s != null ? $"{s.Checks}" : "—"), R.C(s != null ? Fmt.Duration(DateTime.Now - s.Since) : "—"),
             }).ToArray();
         }));
+        if (_outages.Count > 0)
+        {
+            r.Heading("Журнал падений", _outages.Count > 50 ? $"последние 50 из {_outages.Count}" : null);
+            r.Table(["Узел", "Комментарий", "Причина", "Начало", "Конец", "Длительность"], _outages.TakeLast(50).Reverse().Select(o => new[]
+            {
+                R.C(o.Label, mono: true), R.C(o.Comment ?? ""), R.C(o.Reason), R.C(Fmt.DateTimeShort(o.Start)),
+                R.C(o.EndText, o.End == null ? RTone.Bad : RTone.Plain), R.C(o.DurationText),
+            }));
+        }
         foreach (var t in _targets)
             if (_status.GetValueOrDefault(t.Id)?.History is { Count: > 1 } h)
                 r.Chart(new RChart(t.FullLabel, "мс", [new RSeries("", h.ToList())]) { Marks = Enumerable.Range(0, h.Count).Where(i => h[i] == null).ToList() });

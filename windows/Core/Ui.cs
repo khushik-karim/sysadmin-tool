@@ -400,6 +400,12 @@ public sealed class Table : Border
         var i = 0;
         foreach (var r in rows)
         {
+            if (r.Header)
+            {
+                _rows.Children.Add(new Border { Child = r.Cells[0], Padding = new Thickness(10, 7, 10, 5), Background = Ui.RowAlt });
+                i = 0;
+                continue;
+            }
             var g = MakeGrid();
             for (var c = 0; c < r.Cells.Length && c < _widths.Length; c++)
             {
@@ -429,6 +435,8 @@ public sealed class Table : Border
         public Action<Control>? OnClick { get; init; }
         public Action<Control>? OnDoubleClick { get; init; }
         public bool Tall { get; init; }
+        /// <summary>Заголовок группы: первая ячейка на всю ширину таблицы.</summary>
+        public bool Header { get; init; }
     }
 
     public static Control Cell(string text, IBrush? color = null, bool mono = false, FontWeight weight = FontWeight.Normal, double size = 13) =>
