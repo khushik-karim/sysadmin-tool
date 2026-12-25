@@ -49,7 +49,7 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/mac-speedtest.png" alt="Тест скорости: скачивание, отдача, задержка под нагрузкой и график"></td>
-    <td><img src="docs/screenshots/mac-monitor.png" alt="Мониторинг: доступность узлов по ping, TCP и HTTP с историей проверок"></td>
+    <td><img src="docs/screenshots/mac-monitor.png" alt="Мониторинг: узлы по группам с комментариями, доступностью и историей проверок"></td>
   </tr>
   <tr>
     <td align="center">Тест скорости</td>
@@ -101,7 +101,7 @@
   <tr>
     <td><img src="docs/screenshots/android-mail.png" width="260" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
     <td><img src="docs/screenshots/android-speedtest.png" width="260" alt="Тест скорости с графиком скачивания и отдачи"></td>
-    <td><img src="docs/screenshots/android-monitor.png" width="260" alt="Мониторинг узлов с историей проверок"></td>
+    <td><img src="docs/screenshots/android-monitor.png" width="260" alt="Мониторинг: узлы по группам с комментариями и историей проверок"></td>
   </tr>
   <tr>
     <td align="center">Проверка почты</td>
