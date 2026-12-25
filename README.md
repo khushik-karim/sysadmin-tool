@@ -128,9 +128,15 @@
 
 ### Windows
 
-![Ping: задержка, потери и джиттер с графиком](docs/screenshots/win-ping.png)
-
 <table>
+  <tr>
+    <td><img src="docs/screenshots/win-ping.png" alt="Ping: задержка, потери и джиттер с графиком"></td>
+    <td><img src="docs/screenshots/win-monitor.png" alt="Мониторинг: узлы по группам с комментариями, доступностью и историей проверок"></td>
+  </tr>
+  <tr>
+    <td align="center">Ping</td>
+    <td align="center">Мониторинг</td>
+  </tr>
   <tr>
     <td><img src="docs/screenshots/win-http.png" alt="HTTP / SSL: статус, тайминги и цепочка сертификатов microsoft.com"></td>
     <td><img src="docs/screenshots/win-mail.png" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
