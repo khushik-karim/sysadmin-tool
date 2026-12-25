@@ -13,6 +13,7 @@ import local.sysadmintool.core.latencyTone
 import local.sysadmintool.core.signalTone
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,10 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,16 +40,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -80,9 +86,16 @@ import java.net.Socket
 import java.net.URL
 import java.util.UUID
 
-data class MonTarget(val id: String, val kind: Kind, val address: String, val port: Int = 0) {
+data class MonTarget(val id: String, val kind: Kind, val address: String, val port: Int = 0, val comment: String? = null) {
     enum class Kind(val title: String) { PING("Ping"), TCP("TCP-порт"), HTTP("HTTP(S)") }
     val label get() = if (kind == Kind.TCP) "$address:$port" else address
+    /** Адрес с комментарием — для уведомлений. */
+    val fullLabel get() = comment?.let { "$label ($it)" } ?: label
+
+    companion object {
+        const val MAX_COMMENT = 200
+        fun clean(s: String): String? = s.replace(Regex("\\s+"), " ").trim().take(MAX_COMMENT).ifEmpty { null }
+    }
 }
 
 data class MonStatus(
@@ -147,7 +160,7 @@ object MonProbe {
 class MonitorState(private val ctx: Context, private val scope: CoroutineScope) {
     private val prefs = Prefs(ctx)
     val targets = mutableStateListOf<MonTarget>().apply {
-        addAll(prefs.objects("monitor.targets")?.map { MonTarget(it.getString("id"), MonTarget.Kind.valueOf(it.getString("kind")), it.getString("address"), it.optInt("port")) }
+        addAll(prefs.objects("monitor.targets")?.map { MonTarget(it.getString("id"), MonTarget.Kind.valueOf(it.getString("kind")), it.getString("address"), it.optInt("port"), MonTarget.clean(it.optString("comment"))) }
             ?: listOf(
                 MonTarget(UUID.randomUUID().toString(), MonTarget.Kind.PING, "8.8.8.8"),
                 MonTarget(UUID.randomUUID().toString(), MonTarget.Kind.HTTP, "https://www.google.com"),
@@ -163,6 +176,8 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
     var newKind by mutableStateOf(MonTarget.Kind.PING)
     var newAddress by mutableStateOf("")
     var newPort by mutableStateOf("443")
+    var newComment by mutableStateOf("")
+    var editing by mutableStateOf<MonTarget?>(null)
     var error by mutableStateOf<String?>(null)
     var lastRound by mutableStateOf<Long?>(null)
     private var job: Job? = null
@@ -176,7 +191,7 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
     fun changeNotify(v: Boolean) { notify = v; prefs.setBool("monitor.notify", v) }
 
     private fun save() = prefs.setObjects("monitor.targets", targets.map {
-        JSONObject().put("id", it.id).put("kind", it.kind.name).put("address", it.address).put("port", it.port)
+        JSONObject().put("id", it.id).put("kind", it.kind.name).put("address", it.address).put("port", it.port).put("comment", it.comment)
     })
 
     fun add() {
@@ -186,12 +201,18 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
         val port = newPort.toIntOrNull() ?: 0
         if (newKind == MonTarget.Kind.TCP && port !in 1..65535) { error = "Порт от 1 до 65535"; return }
         error = null
-        val t = MonTarget(UUID.randomUUID().toString(), newKind, a, if (newKind == MonTarget.Kind.TCP) port else 0)
-        targets += t; save(); newAddress = ""
+        val t = MonTarget(UUID.randomUUID().toString(), newKind, a, if (newKind == MonTarget.Kind.TCP) port else 0, MonTarget.clean(newComment))
+        targets += t; save(); newAddress = ""; newComment = ""
         if (running) scope.launch { probe(t) }
     }
 
-    fun remove(t: MonTarget) { targets.remove(t); status.remove(t.id); save() }
+    fun setComment(id: String, text: String) {
+        val i = targets.indexOfFirst { it.id == id }
+        if (i >= 0) { targets[i] = targets[i].copy(comment = MonTarget.clean(text)); save() }
+        editing = null
+    }
+
+    fun remove(t: MonTarget) { targets.removeAll { it.id == t.id }; status.remove(t.id); save() }
 
     fun start() {
         if (running) return
@@ -207,16 +228,17 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
 
     fun stop() { job?.cancel(); running = false; prefs.setBool("monitor.running", false) }
 
-    private suspend fun probe(t: MonTarget) {
-        val (ms, err) = scope.async(Dispatchers.IO) { MonProbe.check(t) }.await()
-        if (targets.none { it.id == t.id }) return
+    private suspend fun probe(target: MonTarget) {
+        val (ms, err) = scope.async(Dispatchers.IO) { MonProbe.check(target) }.await()
+        // Узел могли убрать или изменить комментарий, пока шла проверка.
+        val t = targets.firstOrNull { it.id == target.id } ?: return
         var s = status[t.id] ?: MonStatus()
         val now = System.currentTimeMillis()
         s = s.copy(checks = s.checks + 1, history = (s.history + ms).takeLast(40), lastMs = ms, lastError = err)
         if (ms != null) {
             s = s.copy(successes = s.successes + 1, failStreak = 0)
             if (s.up != true) {
-                if (s.alertedDown && notify) Notifier.send(ctx, "mon-${t.id}", "Снова доступен: ${t.label}", "Был недоступен ${duration(now - s.since)}")
+                if (s.alertedDown && notify) Notifier.send(ctx, "mon-${t.id}", "Снова доступен: ${t.fullLabel}", "Был недоступен ${duration(now - s.since)}")
                 s = s.copy(up = true, since = now, alertedDown = false)
             }
         } else {
@@ -224,7 +246,7 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
             if (s.up == null || (s.up == true && s.failStreak >= FAIL_THRESHOLD)) s = s.copy(up = false, since = now)
             if (s.up == false && !s.alertedDown && s.failStreak >= FAIL_THRESHOLD) {
                 s = s.copy(alertedDown = true)
-                if (notify) Notifier.send(ctx, "mon-${t.id}", "Недоступен: ${t.label}", err ?: "нет ответа")
+                if (notify) Notifier.send(ctx, "mon-${t.id}", "Недоступен: ${t.fullLabel}", err ?: "нет ответа")
             }
         }
         status[t.id] = s
@@ -234,16 +256,17 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
         if (targets.isEmpty()) return Report.EMPTY
         val r = Report("Интервал проверки $interval с")
         r.metrics(RMetric("Узлов", "${targets.size}"), RMetric("Доступны", "$upCount", RTone.GOOD), RMetric("Недоступны", "$downCount", if (downCount > 0) RTone.BAD else RTone.MUTED))
-        r.table(listOf("Узел", "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"), targets.map { t ->
+        val withComments = targets.any { it.comment != null }
+        r.table(listOfNotNull("Узел", if (withComments) "Комментарий" else null, "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"), targets.map { t ->
             val s = status[t.id]
             val (state, tone) = when (s?.up) { true -> "доступен" to RTone.GOOD; false -> "недоступен" to RTone.BAD; null -> "не проверен" to RTone.MUTED }
-            listOf(cell(t.label, mono = true), cell(t.kind.title), cell(state, tone), cell(s?.lastMs?.let { "${it.fmt()} мс" } ?: s?.lastError ?: "—"),
+            listOfNotNull(cell(t.label, mono = true), if (withComments) cell(t.comment ?: "") else null, cell(t.kind.title), cell(state, tone), cell(s?.lastMs?.let { "${it.fmt()} мс" } ?: s?.lastError ?: "—"),
                 cell(s?.uptime?.let { "${it.fmt()} %" } ?: "—", if ((s?.uptime ?: 100.0) < 99) RTone.WARN else RTone.PLAIN),
                 cell(s?.checks?.toString() ?: "—"), cell(s?.let { duration(System.currentTimeMillis() - it.since) } ?: "—"))
         })
         targets.forEach { t ->
             val h = status[t.id]?.history ?: return@forEach
-            if (h.size > 1) r.chart(RChart(t.label, "мс", listOf(RSeries("", h)), marks = h.indices.filter { h[it] == null }))
+            if (h.size > 1) r.chart(RChart(t.fullLabel, "мс", listOf(RSeries("", h)), marks = h.indices.filter { h[it] == null }))
         }
         return r
     }
@@ -262,6 +285,7 @@ class MonitorState(private val ctx: Context, private val scope: CoroutineScope) 
 
 @Composable
 fun MonitorScreen(s: MonitorState) {
+    s.editing?.let { MonitorCommentDialog(s, it) }
     val askNotify = rememberNotificationRequest { s.changeNotify(it) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ChoiceRow("Тип", MonTarget.Kind.entries.map { it to it.title }, s.newKind) { s.newKind = it }
@@ -273,6 +297,11 @@ fun MonitorScreen(s: MonitorState) {
             )
             OutlinedButton(onClick = { s.add() }, modifier = Modifier.padding(start = 6.dp)) { Text("+") }
         }
+        OutlinedTextField(
+            s.newComment, { s.newComment = it.take(MonTarget.MAX_COMMENT) }, label = { Text("Комментарий (необязательно)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { s.add() }),
+        )
         s.error?.let { Text(it, color = Red) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             RunButton(s.running, { s.start() }, { s.stop() }, "Мониторинг")
@@ -290,8 +319,9 @@ fun MonitorScreen(s: MonitorState) {
                 val st = s.status[t.id]
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
                     Box(Modifier.size(10.dp).background(when (st?.up) { true -> Green; false -> Red; null -> Color.Gray }, CircleShape))
-                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Column(Modifier.weight(1f).clickable(onClickLabel = "Комментарий") { s.editing = t }.padding(start = 10.dp)) {
                         Text(t.label, fontFamily = Mono, style = MaterialTheme.typography.bodyMedium)
+                        t.comment?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         val sub = listOfNotNull(
                             t.kind.title,
                             st?.lastMs?.let { "${it.fmt()} мс" } ?: st?.lastError,
@@ -308,8 +338,28 @@ fun MonitorScreen(s: MonitorState) {
             }
         }
         Text(
-            "Мониторинг работает, пока приложение запущено; в фоне Android может приостанавливать проверки для экономии батареи. Узел считается упавшим после ${MonitorState.FAIL_THRESHOLD} неудачных проверок подряд.",
+            "Нажмите на узел, чтобы добавить или изменить комментарий. Мониторинг работает, пока приложение запущено; в фоне Android может приостанавливать проверки для экономии батареи. Узел считается упавшим после ${MonitorState.FAIL_THRESHOLD} неудачных проверок подряд.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun MonitorCommentDialog(s: MonitorState, t: MonTarget) {
+    var text by remember(t.id) { mutableStateOf(t.comment ?: "") }
+    AlertDialog(
+        onDismissRequest = { s.editing = null },
+        title = { Text("Комментарий к узлу") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${t.label} · ${t.kind.title}", style = MaterialTheme.typography.bodySmall, fontFamily = Mono)
+                OutlinedTextField(text, { text = it.take(MonTarget.MAX_COMMENT) }, label = { Text("Комментарий") }, maxLines = 4,
+                    placeholder = { Text("например, сервер 1С, отвечает Иванов") }, modifier = Modifier.fillMaxWidth())
+                Text("Виден в списке, в уведомлениях и в отчётах. Пустое поле убирает комментарий.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { s.setComment(t.id, text) }) { Text("Сохранить") } },
+        dismissButton = { TextButton(onClick = { s.editing = null }) { Text("Отмена") } },
+    )
 }

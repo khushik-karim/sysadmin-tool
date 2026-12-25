@@ -272,6 +272,7 @@ fun App(vm: AppViewModel = viewModel()) {
             local.sysadmintool.core.ToolRouter.Action.MONITOR -> {
                 vm.monitor.newKind = local.sysadmintool.tools.MonTarget.Kind.PING
                 vm.monitor.newAddress = r.host
+                vm.monitor.newComment = ""
                 vm.monitor.add(); current = Tool.MONITOR.name
             }
         }

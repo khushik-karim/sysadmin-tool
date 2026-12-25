@@ -10,6 +10,16 @@ struct MonitorTarget: Codable, Hashable, Identifiable {
     var kind: Kind
     var address: String
     var port: Int = 0
+    /// Комментарий пользователя: что это за узел (nil — не задан).
+    var comment: String?
+
+    static func clean(_ s: String) -> String? {
+        let t = s.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? nil : String(t.prefix(200))
+    }
+
+    /// Адрес с комментарием — для уведомлений.
+    var fullLabel: String { comment.map { "\(label) (\($0))" } ?? label }
 
     var label: String {
         switch kind {
@@ -92,6 +102,8 @@ final class MonitorModel: ObservableObject {
     @Published var newKind: MonitorTarget.Kind = .ping
     @Published var newAddress = ""
     @Published var newPort = 443
+    @Published var newComment = ""
+    @Published var editing: MonitorTarget?
     @Published var error: String?
     @Published var lastRound: Date?
 
@@ -110,16 +122,24 @@ final class MonitorModel: ObservableObject {
         if newKind != .http, Validator.host(a) == nil { error = "Некорректный адрес: \(a)"; return }
         if newKind == .tcp, !(1...65535).contains(newPort) { error = "Порт от 1 до 65535"; return }
         error = nil
-        let t = MonitorTarget(kind: newKind, address: a, port: newKind == .tcp ? newPort : 0)
+        let t = MonitorTarget(kind: newKind, address: a, port: newKind == .tcp ? newPort : 0,
+                              comment: MonitorTarget.clean(newComment))
         targets.append(t)
         Store.save("monitor.targets", targets)
         newAddress = ""
+        newComment = ""
         if running { Task { await probe(t) } }
     }
 
     func remove(_ t: MonitorTarget) {
         targets.removeAll { $0.id == t.id }
         status[t.id] = nil
+        Store.save("monitor.targets", targets)
+    }
+
+    func setComment(_ id: UUID, _ text: String) {
+        guard let i = targets.firstIndex(where: { $0.id == id }) else { return }
+        targets[i].comment = MonitorTarget.clean(text)
         Store.save("monitor.targets", targets)
     }
 
@@ -150,9 +170,10 @@ final class MonitorModel: ObservableObject {
         if UserDefaults.standard.bool(forKey: "monitor.running") { start() }
     }
 
-    private func probe(_ t: MonitorTarget) async {
-        let (ms, err) = await MonitorProbe.check(t)
-        guard targets.contains(where: { $0.id == t.id }) else { return }
+    private func probe(_ target: MonitorTarget) async {
+        let (ms, err) = await MonitorProbe.check(target)
+        // Узел могли убрать или изменить комментарий, пока шла проверка.
+        guard let t = targets.first(where: { $0.id == target.id }) else { return }
         var s = status[t.id] ?? MonitorStatus()
         s.checks += 1
         s.history.append(ms)
@@ -164,7 +185,7 @@ final class MonitorModel: ObservableObject {
             s.failStreak = 0
             if s.up != true {
                 if s.alertedDown, notify {
-                    Notifier.send("Снова доступен: \(t.label)", "Был недоступен \(Self.duration(Date().timeIntervalSince(s.since)))", id: "mon-\(t.id)")
+                    Notifier.send("Снова доступен: \(t.fullLabel)", "Был недоступен \(Self.duration(Date().timeIntervalSince(s.since)))", id: "mon-\(t.id)")
                 }
                 s.up = true
                 s.since = Date()
@@ -178,7 +199,7 @@ final class MonitorModel: ObservableObject {
             }
             if s.up == false, !s.alertedDown, s.failStreak >= Self.failThreshold {
                 s.alertedDown = true
-                if notify { Notifier.send("Недоступен: \(t.label)", err ?? "нет ответа", id: "mon-\(t.id)") }
+                if notify { Notifier.send("Недоступен: \(t.fullLabel)", err ?? "нет ответа", id: "mon-\(t.id)") }
             }
         }
         status[t.id] = s
@@ -200,17 +221,19 @@ final class MonitorModel: ObservableObject {
             RMetric("Доступны", "\(upCount)", .good),
             RMetric("Недоступны", "\(downCount)", downCount > 0 ? .bad : .muted),
         ])
-        r.table(["Узел", "Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"], targets.map { t in
+        let withComments = targets.contains { $0.comment != nil }
+        r.table(["Узел"] + (withComments ? ["Комментарий"] : []) + ["Тип", "Состояние", ">Отклик", ">Доступность", ">Проверок", "В состоянии"], targets.map { t in
             let s = status[t.id]
             let (state, tone): (String, RTone) = s?.up == true ? ("доступен", .good) : s?.up == false ? ("недоступен", .bad) : ("не проверен", .muted)
-            return [RCell(t.label, mono: true), RCell(t.kind.rawValue), RCell(state, tone),
+            let head = [RCell(t.label, mono: true)] + (withComments ? [RCell(t.comment ?? "")] : [])
+            return head + [RCell(t.kind.rawValue), RCell(state, tone),
                     RCell(s?.lastMs.map { "\($0.fmt()) мс" } ?? s?.lastError ?? "—"),
                     RCell(s?.uptime.map { "\($0.fmt()) %" } ?? "—", (s?.uptime ?? 100) < 99 ? .warn : .plain),
                     RCell(s.map { "\($0.checks)" } ?? "—"), RCell(s.map { Self.duration(Date().timeIntervalSince($0.since)) } ?? "—")]
         })
         for t in targets {
             guard let h = status[t.id]?.history, h.count > 1 else { continue }
-            r.chart(RChart(title: t.label, unit: "мс", series: [RSeries(name: "", values: h)],
+            r.chart(RChart(title: t.fullLabel, unit: "мс", series: [RSeries(name: "", values: h)],
                            marks: h.enumerated().filter { $0.element == nil }.map(\.offset)))
         }
         return r
@@ -238,6 +261,10 @@ struct MonitorView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 70)
                 }
+                TextField("комментарий", text: $model.newComment)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 190)
+                    .onSubmit { model.add() }
                 Button { model.add() } label: { Label("Добавить", systemImage: "plus") }
             }
             HStack(spacing: 14) {
@@ -267,11 +294,16 @@ struct MonitorView: View {
                 .width(16)
                 TableColumn("Узел") { t in
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(t.label).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                        Text(t.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                        Text(t.label).font(.system(.body, design: .monospaced)).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(t.kind.rawValue).foregroundStyle(.secondary)
+                            if let c = t.comment { Text("· \(c)").lineLimit(1) }
+                        }
+                        .font(.caption)
                     }
+                    .help(t.fullLabel)
                 }
-                .width(min: 160, ideal: 240)
+                .width(min: 160, ideal: 200, max: .infinity)
                 TableColumn("Ответ") { t in
                     let s = model.status[t.id]
                     if let ms = s?.lastMs {
@@ -282,7 +314,7 @@ struct MonitorView: View {
                         Text("—").foregroundStyle(.secondary)
                     }
                 }
-                .width(min: 70, ideal: 110)
+                .width(min: 70, ideal: 90)
                 TableColumn("Доступность") { t in
                     let s = model.status[t.id]
                     Text(s?.uptime.map { "\($0.fmt())%" } ?? "—")
@@ -301,16 +333,68 @@ struct MonitorView: View {
                 TableColumn("История") { t in
                     MTRHistory(samples: model.status[t.id]?.history ?? [])
                 }
-                .width(min: 90, ideal: 130)
+                .width(min: 90, ideal: 100)
                 TableColumn("") { t in
-                    Button { model.remove(t) } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless)
-                        .help("Убрать")
+                    HStack(spacing: 8) {
+                        Button { model.editing = t } label: { Image(systemName: "pencil") }
+                            .help("Комментарий")
+                        Button { model.remove(t) } label: { Image(systemName: "trash") }
+                            .help("Убрать")
+                    }
+                    .buttonStyle(.borderless)
                 }
-                .width(28)
+                .width(48)
             }
+            .contextMenu(forSelectionType: MonitorTarget.ID.self) { ids in
+                if let t = model.targets.first(where: { ids.contains($0.id) }) {
+                    Button("Комментарий…") { model.editing = t }
+                    Button("Скопировать адрес") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(t.label, forType: .string)
+                    }
+                    Divider()
+                    Button("Убрать") { model.remove(t) }
+                }
+            } primaryAction: { ids in
+                model.editing = model.targets.first { ids.contains($0.id) }
+            }
+            .sheet(item: $model.editing) { MonitorCommentSheet(model: model, target: $0) }
             Text("Мониторинг работает, пока приложение открыто (окно можно свернуть), и продолжается после перезапуска. Узел считается упавшим после \(MonitorModel.failThreshold) неудачных проверок подряд.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Комментарий к узлу мониторинга.
+struct MonitorCommentSheet: View {
+    @ObservedObject var model: MonitorModel
+    let target: MonitorTarget
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Комментарий к узлу").font(.title2.bold())
+            Text("\(target.label) · \(target.kind.rawValue)")
+                .font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+            TextField("например, сервер 1С, отвечает Иванов", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            Text("Виден в списке, в уведомлениях и в отчётах. Пустое поле убирает комментарий.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Сохранить", action: save).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onAppear { text = target.comment ?? "" }
+    }
+
+    private func save() {
+        model.setComment(target.id, text)
+        dismiss()
     }
 }
