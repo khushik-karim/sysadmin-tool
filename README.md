@@ -79,6 +79,30 @@
     <td align="center">Карта сети</td>
     <td align="center">Проверка DNS-зоны</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-internet.png" alt="Не работает интернет: причина обрыва, советы и список проверок"></td>
+    <td><img src="docs/screenshots/mac-snmp.png" alt="SNMP: нагрузка портов коммутатора, ошибки, температура и график порта"></td>
+  </tr>
+  <tr>
+    <td align="center">Не работает интернет</td>
+    <td align="center">SNMP</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-lanspeed.png" alt="Скорость LAN: приём, передача и задержка между двумя устройствами"></td>
+    <td><img src="docs/screenshots/mac-dhcp.png" alt="Проверка DHCP: найден лишний сервер в сети"></td>
+  </tr>
+  <tr>
+    <td align="center">Скорость LAN</td>
+    <td align="center">Проверка DHCP</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-history.png" alt="История узла: доступность за сутки, неделю и месяц и график отклика"></td>
+    <td><img src="docs/screenshots/mac-backup.png" alt="Резервная копия: сохранение и выборочное восстановление"></td>
+  </tr>
+  <tr>
+    <td align="center">История узла в мониторинге</td>
+    <td align="center">Резервная копия</td>
+  </tr>
 </table>
 
 Любой результат можно сохранить как отчёт в PDF или HTML, с карточками, таблицами и графиками:
@@ -120,9 +144,21 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/android-zone.png" width="260" alt="Проверка DNS-зоны: открытая передача зоны, SOA и DNSSEC"></td>
+    <td><img src="docs/screenshots/android-internet.png" width="260" alt="Не работает интернет: причина обрыва, советы и список проверок"></td>
+    <td><img src="docs/screenshots/android-snmp.png" width="260" alt="SNMP: нагрузка портов коммутатора, ошибки, температура и график порта"></td>
   </tr>
   <tr>
     <td align="center">Проверка DNS-зоны</td>
+    <td align="center">Не работает интернет</td>
+    <td align="center">SNMP</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/android-lanspeed.png" width="260" alt="Скорость LAN: приём, передача и задержка между двумя устройствами"></td>
+    <td><img src="docs/screenshots/android-backup.png" width="260" alt="Резервная копия: сохранение и выборочное восстановление"></td>
+  </tr>
+  <tr>
+    <td align="center">Скорость LAN</td>
+    <td align="center">Резервная копия</td>
   </tr>
 </table>
 
@@ -160,6 +196,22 @@
   <tr>
     <td align="center">IP калькулятор</td>
     <td align="center">Проверка DNS-зоны</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win-internet.png" alt="Не работает интернет: причина обрыва, советы и список проверок"></td>
+    <td><img src="docs/screenshots/win-snmp.png" alt="SNMP: нагрузка портов коммутатора, ошибки, температура и график порта"></td>
+  </tr>
+  <tr>
+    <td align="center">Не работает интернет</td>
+    <td align="center">SNMP</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win-lanspeed.png" alt="Скорость LAN: приём, передача и задержка между двумя устройствами"></td>
+    <td><img src="docs/screenshots/win-dhcp.png" alt="Проверка DHCP: найден лишний сервер в сети"></td>
+  </tr>
+  <tr>
+    <td align="center">Скорость LAN</td>
+    <td align="center">Проверка DHCP</td>
   </tr>
 </table>
 
