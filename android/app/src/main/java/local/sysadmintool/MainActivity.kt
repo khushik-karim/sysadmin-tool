@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Block
@@ -110,6 +111,8 @@ import local.sysadmintool.tools.DnsblScreen
 import local.sysadmintool.tools.DnsblState
 import local.sysadmintool.tools.PropagationScreen
 import local.sysadmintool.tools.PropagationState
+import local.sysadmintool.tools.BackupScreen
+import local.sysadmintool.tools.BackupState
 import local.sysadmintool.tools.ConvertersScreen
 import local.sysadmintool.tools.ConvertersState
 import local.sysadmintool.tools.DnsState
@@ -123,7 +126,18 @@ import local.sysadmintool.tools.NetMapState
 import local.sysadmintool.tools.ZoneScreen
 import local.sysadmintool.tools.ZoneState
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Router
+import local.sysadmintool.tools.DhcpScreen
+import local.sysadmintool.tools.DhcpState
+import local.sysadmintool.tools.InetScreen
+import local.sysadmintool.tools.InetState
+import local.sysadmintool.tools.LanSpeedScreen
+import local.sysadmintool.tools.LanSpeedState
+import local.sysadmintool.tools.SnmpScreen
+import local.sysadmintool.tools.SnmpState
 import local.sysadmintool.tools.LanState
 import local.sysadmintool.tools.MailScreen
 import local.sysadmintool.tools.MailState
@@ -154,11 +168,15 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
     NETMAP("Карта сети", "Роутер и устройства по типам", Icons.Filled.AccountTree, "Сеть"),
     DISCOVERY("Сервисы в сети", "Принтеры, Chromecast, AirPlay, NAS: Bonjour и UPnP", Icons.Filled.Cast, "Сеть"),
+    INTERNET("Не работает интернет", "Одна кнопка: где обрыв и что делать", Icons.Filled.MedicalServices, "Диагностика"),
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
     TRACE("Traceroute", "Маршрут до узла по хопам", Icons.Filled.Route, "Диагностика"),
     MTR("MTR", "Потери и задержка на каждом участке маршрута", Icons.Filled.Timeline, "Диагностика"),
     SPEEDTEST("Тест скорости", "Скачивание, отдача и задержка через Cloudflare", Icons.Filled.Speed, "Диагностика"),
+    LANSPEED("Скорость LAN", "Скорость между двумя устройствами в вашей сети", Icons.Filled.SyncAlt, "Диагностика"),
     MONITOR("Мониторинг", "Доступность узлов по расписанию с уведомлениями", Icons.Filled.NotificationsActive, "Диагностика"),
+    SNMP("SNMP", "Нагрузка портов, ошибки, температура устройства", Icons.Filled.Router, "Диагностика"),
+    DHCP("Проверка DHCP", "Кто выдал адрес этому телефону", Icons.Filled.Dns, "Диагностика"),
     PORTS("Сканер портов", "TCP connect-сканирование", Icons.Filled.SettingsEthernet, "Диагностика"),
     DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
     WHOIS("Whois", "Данные о домене, IP или AS", Icons.Filled.Person, "DNS и веб"),
@@ -171,6 +189,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     IPCALC("IP калькулятор", "Подсети IPv4 / IPv6", Icons.Filled.Calculate, "Утилиты"),
     WOL("Wake-on-LAN", "Включение компьютеров по сети", Icons.Filled.PowerSettingsNew, "Утилиты"),
     CONVERTERS("Конвертеры", "Base64, хэши, JWT, время, пароли, UUID", Icons.Filled.SwapHoriz, "Утилиты"),
+    BACKUP("Резервная копия", "Узлы, имена и списки одним файлом", Icons.Filled.Backup, "Утилиты"),
 }
 
 /** Состояния инструментов живут в ViewModel: ping и сканы не прерываются при навигации и повороте. */
@@ -185,6 +204,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val ping = PingState(viewModelScope)
     val trace = TraceState(viewModelScope)
     val mtr = MtrState(viewModelScope)
+    val snmp = SnmpState(app, viewModelScope)
     val ports = PortScanState(viewModelScope)
     val dns = DnsState(app, viewModelScope)
     val whois = WhoisState(viewModelScope)
@@ -194,11 +214,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val wol = WolState(app)
     val discovery = DiscoveryState(app, viewModelScope)
     val speedtest = SpeedTestState(viewModelScope)
+    val lanspeed = LanSpeedState(app, viewModelScope)
+    val dhcp = DhcpState(app)
+    val internet = InetState(app, viewModelScope)
     val certs = CertsState(app, viewModelScope)
-    val monitor = MonitorState(app, viewModelScope)
+    // Общий на всё приложение: в фоне им пользуется служба, когда экранов уже нет.
+    val monitor = MonitorState.get(app).also { it.resumeIfNeeded() }
     val dnsbl = DnsblState(app, viewModelScope)
     val propagation = PropagationState(viewModelScope)
     val converters = ConvertersState(app, viewModelScope)
+    val backup = BackupState(app, viewModelScope, monitor, lan, certs, wol)
 
     init {
         // База производителей по MAC (~40 тыс. записей) загружается в фоне.
@@ -208,7 +233,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         ping.stop()
         mtr.stop()
-        // мониторинг остановится вместе с viewModelScope; флаг «включён» сохраняется для следующего запуска
+        snmp.stop()
+        lanspeed.close()
+        // флаг «включён» сохраняется для следующего запуска
+        if (!monitor.background) monitor.suspendChecks()
         wifi.stopMonitoring()
     }
 }
@@ -256,6 +284,9 @@ fun App(vm: AppViewModel = viewModel()) {
             }
             local.sysadmintool.core.ToolRouter.Action.MTR -> {
                 vm.mtr.stop(); vm.mtr.host = r.host; vm.mtr.start(); current = Tool.MTR.name
+            }
+            local.sysadmintool.core.ToolRouter.Action.SNMP -> {
+                vm.snmp.stop(); vm.snmp.host = r.host; vm.snmp.start(); current = Tool.SNMP.name
             }
             local.sysadmintool.core.ToolRouter.Action.PORTSCAN -> {
                 if (vm.ports.running) vm.ports.stop()
@@ -369,6 +400,7 @@ private fun ToolPane(
                 Tool.PING -> PingScreen(vm.ping)
                 Tool.TRACE -> TraceScreen(vm.trace)
                 Tool.MTR -> MtrScreen(vm.mtr)
+                Tool.SNMP -> SnmpScreen(vm.snmp)
                 Tool.PORTS -> PortScanScreen(vm.ports)
                 Tool.DNS -> DnsScreen(vm.dns)
                 Tool.WHOIS -> WhoisScreen(vm.whois)
@@ -378,11 +410,15 @@ private fun ToolPane(
                 Tool.WOL -> WolScreen(vm.wol)
                 Tool.DISCOVERY -> DiscoveryScreen(vm.discovery)
                 Tool.SPEEDTEST -> SpeedTestScreen(vm.speedtest)
+                Tool.LANSPEED -> LanSpeedScreen(vm.lanspeed)
+                Tool.DHCP -> DhcpScreen(vm.dhcp)
+                Tool.INTERNET -> InetScreen(vm.internet)
                 Tool.CERTS -> CertsScreen(vm.certs)
                 Tool.MONITOR -> MonitorScreen(vm.monitor)
                 Tool.DNSBL -> DnsblScreen(vm.dnsbl)
                 Tool.PROPAGATION -> PropagationScreen(vm.propagation)
                 Tool.CONVERTERS -> ConvertersScreen(vm.converters)
+                Tool.BACKUP -> BackupScreen(vm.backup)
             }
         }
     }
@@ -453,7 +489,11 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.PING -> { { vm.ping.report() } }
     Tool.TRACE -> { { vm.trace.report() } }
     Tool.MTR -> { { vm.mtr.report() } }
+    Tool.SNMP -> { { vm.snmp.report() } }
     Tool.SPEEDTEST -> { { vm.speedtest.report() } }
+    Tool.LANSPEED -> { { vm.lanspeed.report() } }
+    Tool.DHCP -> { { vm.dhcp.report() } }
+    Tool.INTERNET -> { { vm.internet.report() } }
     Tool.MONITOR -> { { vm.monitor.report() } }
     Tool.PORTS -> { { vm.ports.report() } }
     Tool.DNS -> { { vm.dns.report() } }
@@ -466,6 +506,7 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.IPCALC -> { { vm.ipcalc.report() } }
     Tool.WOL -> { { vm.wol.report() } }
     Tool.CONVERTERS -> null
+    Tool.BACKUP -> null
 }
 /** Кнопка «Экспорт»: PDF с графиками (через печать), HTML, текст или «поделиться». */
 @Composable

@@ -278,6 +278,17 @@ public sealed class SpeedTestTool : ToolView
 
 // ---------------------------------------------------------------- Мониторинг
 
+/// <summary>Тихие часы: каждый день с одного времени до другого, можно через полночь. Время — в минутах от начала суток.</summary>
+public static class QuietHours
+{
+    public static bool On { get => Prefs.Bool("monitor.quiet"); set => Prefs.SetBool("monitor.quiet", value); }
+    public static int From { get => (int)Prefs.Long("monitor.quiet.from", 23 * 60); set => Prefs.SetLong("monitor.quiet.from", value); }
+    public static int To { get => (int)Prefs.Long("monitor.quiet.to", 7 * 60); set => Prefs.SetLong("monitor.quiet.to", value); }
+
+    public static bool Active => On && Contains((int)DateTime.Now.TimeOfDay.TotalMinutes, From, To);
+    static bool Contains(int m, int from, int to) => from <= to ? m >= from && m < to : m >= from || m < to;
+}
+
 public sealed class MonitorTool : ToolView
 {
     public enum Kind { Ping, Tcp, Http }
@@ -291,6 +302,18 @@ public sealed class MonitorTool : ToolView
         public string? Comment;
         /// <summary>Группа, например «Камеры» (null — без группы).</summary>
         public string? Group;
+        /// <summary>До какого времени узел не проверять (null — проверять, MaxValue — пока не возобновят).</summary>
+        public DateTime? PausedUntil;
+        /// <summary>Узел, через который виден этот (роутер филиала). Пока тот лежит, об этом не сообщаем.</summary>
+        public string? Parent;
+        /// <summary>Комментарий, а без него адрес: «Роутер офиса».</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string ShortName => Comment ?? Label;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool Paused => PausedUntil > DateTime.Now;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string PauseText => PausedUntil is not { } d || d.Year == 9999 ? "без срока" :
+            "до " + d.ToString(d.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         public static string? CleanGroup(string? s) => Clean(s) is { } g ? g.Length > MaxGroup ? g[..MaxGroup].Trim() : g : null;
         public string Label => Kind == Kind.Tcp ? $"{Address}:{Port}" : Address;
         /// <summary>Адрес с комментарием — для уведомлений.</summary>
@@ -344,6 +367,10 @@ public sealed class MonitorTool : ToolView
         public int Checks, Successes, FailStreak;
         public DateTime Since = DateTime.Now;
         public bool AlertedDown;
+        public string? Cause;       // недоступен из-за этого узла
+        public bool Held;           // лежал вместе с узлом, от которого зависит
+        public DateTime? FreeSince; // когда тот узел поднялся
+        public void Free() { Cause = null; Held = false; FreeSince = null; }
         public double? Uptime => Checks > 0 ? Successes * 100.0 / Checks : null;
     }
 
@@ -351,6 +378,8 @@ public sealed class MonitorTool : ToolView
     const int MaxComment = 200;
     const int MaxGroup = 60;
     const int MaxOutages = 500;
+    /// <summary>Сколько ждать зависимые узлы после восстановления главного: им нужно время загрузиться.</summary>
+    const int GraceSeconds = 120;
     static readonly int[] Intervals = [10, 30, 60, 300];
 
     readonly List<Target> _targets;
@@ -367,10 +396,30 @@ public sealed class MonitorTool : ToolView
     readonly StatCard _count = new("Узлов"), _up = new("Доступны"), _down = new("Недоступны"), _state = new("Состояние");
     readonly TextBlock _last = Ui.Caption("");
     readonly Table _table = new(["", "Узел", "Комментарий", "Ответ", "Доступность", "В состоянии", "История", ""],
-        ["16", "1.2*", "*", "95", "85", "85", "100", "62"], "Добавьте узлы для проверки");
+        ["16", "1.2*", "*", "95", "85", "95", "100", "90"], "Добавьте узлы для проверки");
+    readonly ComboBox _intervalBox;
     int _interval;
     bool _notify;
     CancellationTokenSource? _cts;
+    readonly TextBlock _hint = Ui.Caption("");
+
+    /// <summary>Изменился список или состояние узлов (для значка в трее).</summary>
+    public event Action? Changed;
+    public bool Running => _cts != null;
+    public int DownCount => _targets.Count(t => _status.GetValueOrDefault(t.Id)?.Up == false);
+    public string Summary
+    {
+        get
+        {
+            if (!Running) return "Мониторинг остановлен";
+            if (_targets.Count == 0) return "Нет узлов для проверки";
+            var paused = _targets.Count(t => t.Paused);
+            if (paused == _targets.Count) return "Все узлы на паузе";
+            return $"Доступны {_targets.Count(t => _status.GetValueOrDefault(t.Id)?.Up == true)} из {_targets.Count - paused}"
+                + (paused > 0 ? $", на паузе {paused}" : "") + (QuietHours.Active ? ". Тихие часы" : "");
+        }
+    }
+    public void Toggle() { if (Running) Stop(); else Start(); }
 
     public MonitorTool()
     {
@@ -402,23 +451,26 @@ public sealed class MonitorTool : ToolView
         list.Flyout = new MenuFlyout { Items = { import, export } };
         _run = new Ui.RunButton("Начать мониторинг", "Стоп", Start, Stop);
         var intervalIdx = Math.Max(0, Array.IndexOf(Intervals, _interval));
+        _intervalBox = Ui.Combo(["10 с", "30 с", "1 мин", "5 мин"], intervalIdx, i => { _interval = Intervals[i]; Prefs.SetLong("monitor.interval", _interval); }, 100);
         UpdateLogButton();
         var log = new Button { Content = Ui.H(6, Ui.Icon(MaterialIconKind.History, 16), _logText), VerticalAlignment = VerticalAlignment.Center };
         ToolTip.SetTip(log, "Журнал падений: когда узел упал, сколько лежал и почему");
         log.Click += (_, _) => ShowLog();
+        var settings = Ui.Button("Настройки", ShowSettings, MaterialIconKind.CogOutline);
+        ToolTip.SetTip(settings, "Уведомления, работа в фоне и автозапуск");
         var top = Ui.V(12,
             Ui.Row(8, _address, _kind, _port, _comment, Ui.H(2, _group, _groupPick), Ui.Button("Добавить", Add, MaterialIconKind.Plus)),
             Ui.Row(12, Ui.H(14, _run,
-                    Ui.H(6, Ui.Caption("Интервал"), Ui.Combo(["10 с", "30 с", "1 мин", "5 мин"], intervalIdx, i => { _interval = Intervals[i]; Prefs.SetLong("monitor.interval", _interval); }, 100)),
-                    Ui.Check("Уведомления", _notify, v => { _notify = v; Prefs.SetBool("monitor.notify", v); }), log, list),
+                    Ui.H(6, Ui.Caption("Интервал"), _intervalBox),
+                    settings, log, list),
                 _last),
             Ui.Columns(8, _count, _up, _down, _state));
         top.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(top, Dock.Top);
-        var hint = Ui.Caption("Мониторинг работает, пока приложение открыто (окно можно свернуть), и продолжается после перезапуска. Узел считается упавшим после 2 неудачных проверок подряд.");
-        hint.Margin = new Thickness(0, 10, 0, 0);
-        DockPanel.SetDock(hint, Dock.Bottom);
-        Content = new DockPanel { Children = { top, hint, _table } };
+        UpdateHint();
+        _hint.Margin = new Thickness(0, 10, 0, 0);
+        DockPanel.SetDock(_hint, Dock.Bottom);
+        Content = new DockPanel { Children = { top, _hint, _table } };
         Render();
     }
 
@@ -508,6 +560,95 @@ public sealed class MonitorTool : ToolView
         return b;
     }
 
+    // ---------- Зависимости ----------
+
+    Target? Find(string? id) => id == null ? null : _targets.Find(t => t.Id == id);
+
+    /// <summary>Узлы, через которые виден этот: ближайший первым.</summary>
+    List<Target> Ancestors(Target t)
+    {
+        var r = new List<Target>();
+        var seen = new HashSet<string> { t.Id };
+        for (var p = Find(t.Parent); p != null && seen.Add(p.Id); p = Find(p.Parent)) r.Add(p);
+        return r;
+    }
+
+    bool Depends(Target t, string id) => Ancestors(t).Any(a => a.Id == id);
+
+    /// <summary>Самый дальний узел в цепочке, который сейчас не отвечает. Узлы на паузе не проверяются, поэтому пропускаем их.</summary>
+    Target? RootCause(Target t)
+    {
+        Target? cause = null;
+        foreach (var a in Ancestors(t).Where(a => !a.Paused))
+        {
+            if (_status.GetValueOrDefault(a.Id) is not { FailStreak: > 0 }) break;
+            cause = a;
+        }
+        return cause;
+    }
+
+    Target? CauseOf(Target t) => Find(_status.GetValueOrDefault(t.Id)?.Cause);
+
+    /// <summary>Остальные узлы группы, кроме тех, от которых зависит сам узел.</summary>
+    List<Target> GroupMates(Target t, string? group) => CanonicalGroup(group) is { } g ? _targets.Where(x => x != t && x.Group == g && !Depends(t, x.Id)).ToList() : [];
+
+    /// <summary>Привязать к узлу всю его группу или отвязать. Уже заданные зависимости не трогаем.</summary>
+    void BindGroup(Target node, bool on)
+    {
+        foreach (var m in GroupMates(node, node.Group))
+            if (!on) { if (m.Parent == node.Id) m.Parent = null; }
+            else if (m.Parent == null) m.Parent = node.Id;
+    }
+
+    // ---------- Пауза ----------
+
+    /// <summary>Название и длительность в минутах; null — пока не возобновят.</summary>
+    static readonly (string Name, int? Minutes)[] Pauses = [("30 минут", 30), ("1 час", 60), ("4 часа", 240), ("24 часа", 1440), ("Пока не возобновлю", null)];
+
+    void Pause(List<Target> items, int? minutes)
+    {
+        foreach (var t in items)
+        {
+            t.PausedUntil = minutes is { } m ? DateTime.Now.AddMinutes(m) : DateTime.MaxValue;
+            if (_status.TryGetValue(t.Id, out var s)) { s.Up = null; s.LastMs = null; s.LastError = null; s.FailStreak = 0; s.AlertedDown = false; s.Free(); }
+            CloseOutage(t.Id, Mark.Stopped);
+        }
+        Save();
+        Render();
+    }
+
+    void Resume(List<Target> items)
+    {
+        foreach (var t in items.Where(t => t.PausedUntil != null))
+        {
+            t.PausedUntil = null;
+            if (_cts != null) _ = Probe(t);
+        }
+        Save();
+        Render();
+    }
+
+    /// <summary>Пауза для узла или всей группы; если на паузе все — кнопка возобновляет.</summary>
+    Button PauseButton(List<Target> items)
+    {
+        var resume = items.All(t => t.Paused);
+        var b = new Button { Content = Ui.Icon(resume ? MaterialIconKind.Play : MaterialIconKind.Pause, 15, resume ? Ui.Accent : Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(4) };
+        ToolTip.SetTip(b, resume ? items.Count == 1 ? $"Возобновить проверки (пауза {items[0].PauseText})" : "Возобновить проверки группы"
+            : items.Count == 1 ? "Приостановить проверки" : "Приостановить всю группу");
+        if (resume) { b.Click += (_, _) => Resume(items); return b; }
+        var menu = new MenuFlyout();
+        void Add(string text, Action act)
+        {
+            var mi = new MenuItem { Header = new TextBlock { Text = text } };
+            mi.Click += (_, _) => act();
+            menu.Items.Add(mi);
+        }
+        foreach (var (name, minutes) in Pauses) Add(name, () => Pause(items, minutes));
+        if (items.Any(t => t.Paused)) { menu.Items.Add(new Separator()); Add("Возобновить все", () => Resume(items)); }
+        b.Flyout = menu;
+        return b;
+    }
+
     ContextMenu NodeMenu(Target t)
     {
         MenuItem Item(string text, Action act, bool enabled = true)
@@ -517,6 +658,7 @@ public sealed class MonitorTool : ToolView
             return mi;
         }
         var m = new ContextMenu();
+        m.Items.Add(Item("История за 30 дней…", () => ShowHistory(t)));
         m.Items.Add(Item("Изменить…", () => Edit(t)));
         if (HasGroups)
         {
@@ -524,6 +666,13 @@ public sealed class MonitorTool : ToolView
             foreach (var g in Groups) sub.Items.Add(Item(g, () => SetGroup(t, g), t.Group != g));
             sub.Items.Add(new Separator());
             sub.Items.Add(Item("Без группы", () => SetGroup(t, null), t.Group != null));
+            m.Items.Add(sub);
+        }
+        if (t.Paused) m.Items.Add(Item("Возобновить проверки", () => Resume([t])));
+        else
+        {
+            var sub = new MenuItem { Header = "Приостановить" };
+            foreach (var (name, minutes) in Pauses) sub.Items.Add(Item(name, () => Pause([t], minutes)));
             m.Items.Add(sub);
         }
         m.Items.Add(Item("Скопировать адрес", () => Ui.Copy(this, t.Label)));
@@ -561,7 +710,7 @@ public sealed class MonitorTool : ToolView
         {
             var file = await top.StorageProvider.SaveFilePickerAsync(new() { Title = "Сохранить список узлов", SuggestedFileName = "Узлы мониторинга.csv", DefaultExtension = "csv", FileTypeChoices = [new("CSV") { Patterns = ["*.csv"] }] });
             if (file == null) return;
-            var data = MonitorList.Export(Sections().SelectMany(s => s.Items).Select(t => new MonitorList.Row(t.Kind, t.Address, t.Port, t.Comment, t.Group)));
+            var data = MonitorList.Export(Sections().SelectMany(s => s.Items).Select(t => new MonitorList.Row(t.Kind, t.Address, t.Port, t.Comment, t.Group, Find(t.Parent)?.Label)));
             await using var st = await file.OpenWriteAsync();
             st.SetLength(0);
             await st.WriteAsync(data);
@@ -571,29 +720,59 @@ public sealed class MonitorTool : ToolView
     }
 
     /// <summary>Добавляет новые узлы; у тех, что уже есть, обновляет комментарий и группу, если они заданы в файле.</summary>
-    string Merge(List<MonitorList.Row> rows, List<string> errors)
+    /// <param name="restoring">Из резервной копии: если список ещё не меняли, примеры из него не нужны.</param>
+    public string Merge(List<MonitorList.Row> rows, List<string> errors, bool restoring = false)
     {
-        int updated = 0, same = 0;
+        if (restoring && rows.Count > 0 && _cts == null && !Prefs.Bool("monitor.saved")) _targets.Clear();
+        int updated = 0, same = 0, lost = 0;
+        var nodes = new List<Target>();
+        var untouched = new HashSet<Target>();
         var added = new List<Target>();
         foreach (var r in rows)
         {
             var group = CanonicalGroup(r.Group);
             if (_targets.Find(t => t.Kind == r.Kind && t.Port == r.Port && string.Equals(t.Address, r.Address, StringComparison.OrdinalIgnoreCase)) is { } old)
             {
+                nodes.Add(old);
                 var (c, g) = (r.Comment ?? old.Comment, group ?? old.Group);
-                if (c == old.Comment && g == old.Group) { same++; continue; }
+                if (c == old.Comment && g == old.Group) { same++; untouched.Add(old); continue; }
                 (old.Comment, old.Group) = (c, g);
                 updated++;
                 continue;
             }
-            var n = new Target { Kind = r.Kind, Address = r.Address, Port = r.Port, Comment = r.Comment, Group = group };
+            var n = new Target { Kind = r.Kind, Address = r.Address, Port = r.Port, Comment = r.Comment, Group = group, PausedUntil = r.Paused ? DateTime.MaxValue : null };
             _targets.Add(n);
             added.Add(n);
+            nodes.Add(n);
+        }
+        // Зависимости — когда все узлы уже в списке.
+        foreach (var (r, t) in rows.Zip(nodes))
+        {
+            if (r.Parent == null) continue;
+            var up = _targets.Where(x => string.Equals(x.Label, r.Parent, StringComparison.OrdinalIgnoreCase)).MinBy(x => (int)x.Kind);
+            if (up == null) { lost++; continue; }
+            if (up == t || t.Parent == up.Id || Depends(up, t.Id)) continue;
+            t.Parent = up.Id;
+            if (untouched.Remove(t)) { same--; updated++; }
         }
         Save();
         Render();
-        if (_cts != null) foreach (var t in added) _ = Probe(t);
-        return MonitorList.Summary(added.Count, updated, same, errors);
+        if (_cts != null) foreach (var t in added.Where(t => !t.Paused)) _ = Probe(t);
+        return MonitorList.Summary(added.Count, updated, same, lost, errors);
+    }
+
+    // ---------- Резервная копия ----------
+
+    public int IntervalSeconds => _interval;
+    public bool NotifyOn => _notify;
+    public List<MonitorList.Row> BackupRows() => Sections().SelectMany(s => s.Items)
+        .Select(t => new MonitorList.Row(t.Kind, t.Address, t.Port, t.Comment, t.Group, Find(t.Parent)?.Label, t.PausedUntil is { Year: 9999 })).ToList();
+
+    public void Apply(int? interval, bool? notify)
+    {
+        if (interval is { } i && Array.IndexOf(Intervals, i) is >= 0 and var n) _intervalBox.SelectedIndex = n;
+        if (notify is { } v) { _notify = v; Prefs.SetBool("monitor.notify", v); }
+        Render();
     }
 
     void Notice(string text)
@@ -605,6 +784,105 @@ public sealed class MonitorTool : ToolView
         ok.HorizontalAlignment = HorizontalAlignment.Right;
         w.Content = Ui.V(14, Ui.Text(text, 13, wrap: true), ok).Also(v => v.Margin = new Thickness(18));
         ShowDialog(w);
+    }
+
+    void UpdateHint() => _hint.Text = (BackgroundMode.Enabled
+        ? "Мониторинг работает и с закрытым окном: значок в трее."
+        : "Мониторинг работает, пока приложение открыто. Чтобы он шёл и с закрытым окном, включите «Работать в фоне» в настройках.")
+        + " Узел считается упавшим после 2 неудачных проверок подряд. Нажмите на столбик «История», чтобы увидеть графики за 30 дней.";
+
+    /// <summary>Уведомления, работа в фоне и автозапуск.</summary>
+    void ShowSettings()
+    {
+        var error = Ui.Text("", 13, Ui.Orange, wrap: true);
+        error.IsVisible = false;
+        Control Line(CheckBox box, string hint) => Ui.V(0, box, Ui.Caption(hint).Also(c => c.Margin = new Thickness(28, 0, 0, 0)));
+        CheckBox auto = null!;
+        var busy = false;
+        auto = Ui.Check("Запускать при входе в Windows", Autostart.Enabled, v =>
+        {
+            if (busy) return;
+            var problem = Autostart.Set(v);
+            error.Text = problem ?? "";
+            error.IsVisible = problem != null;
+            if (problem != null) { busy = true; auto.IsChecked = Autostart.Enabled; busy = false; }
+        });
+        auto.IsEnabled = BackgroundMode.Enabled && Autostart.Supported;
+        var times = Enumerable.Range(0, 48).Select(i => $"{i / 2:00}:{i % 2 * 30:00}").ToList();
+        var quiet = Ui.H(8, Ui.Text("Каждый день с"), Ui.Combo(times, QuietHours.From / 30, i => { QuietHours.From = i * 30; Render(); }, 95),
+            Ui.Text("до"), Ui.Combo(times, QuietHours.To / 30, i => { QuietHours.To = i * 30; Render(); }, 95));
+        quiet.Margin = new Thickness(28, -6, 0, 0);
+        quiet.IsVisible = QuietHours.On;
+        var telegram = TelegramFields(out var unsubscribe);
+        telegram.IsVisible = Telegram.On;
+        var w = Dialog("Настройки мониторинга", 500);
+        w.Closed += (_, _) => unsubscribe();
+        w.SizeToContent = SizeToContent.Height;
+        w.CanResize = false;
+        var ok = Ui.Button("Готово", () => w.Close(), accent: true);
+        ok.HorizontalAlignment = HorizontalAlignment.Right;
+        w.Content = Ui.V(14,
+            Ui.Headline("Настройки мониторинга"),
+            Line(Ui.Check("Уведомления", _notify, v => { _notify = v; Prefs.SetBool("monitor.notify", v); }), "Сообщать, когда узел упал и когда поднялся."),
+            Line(Ui.Check("Тихие часы", QuietHours.On, v => { QuietHours.On = v; quiet.IsVisible = v; Render(); }), "Проверки идут, но без тревог и записей в журнале: удобно для ночных перезагрузок. Если узел не поднялся к концу тихих часов, падение запишется с настоящим временем начала. Сообщения в Telegram подождут до конца тихих часов."),
+            quiet,
+            Line(Ui.Check("Работать в фоне", BackgroundMode.Enabled, v =>
+            {
+                BackgroundMode.Enabled = v;
+                auto.IsEnabled = v && Autostart.Supported;
+                // без работы в фоне автозапуск только открывал бы окно при каждом входе
+                if (!v && Autostart.Enabled) auto.IsChecked = false;
+                UpdateHint();
+            }), "Окно можно закрыть: проверки продолжатся, а в трее останется значок с числом недоступных узлов. Полностью закрыть программу: «Выход» в меню значка."),
+            Line(auto, "Без окна, сразу в трей."),
+            error,
+            Line(Ui.Check("Сообщать в Telegram", Telegram.On, v => { Telegram.On = v; telegram.IsVisible = v; }), "Падения и восстановления пришлёт ваш бот. В Telegram уходят адреса, комментарии и группы узлов."),
+            telegram, ok).Also(v => v.Margin = new Thickness(18));
+        ShowDialog(w);
+    }
+
+    /// <summary>Токен, чат и проверка отправки.</summary>
+    static Control TelegramFields(out Action unsubscribe)
+    {
+        var token = Ui.Field("123456789:ABC…", Telegram.Token);
+        token.PasswordChar = '•';
+        token.TextChanged += (_, _) => Telegram.Token = token.Text ?? "";
+        var chat = Ui.Field("номер или @канал", Telegram.Chat);
+        chat.TextChanged += (_, _) => Telegram.Chat = chat.Text ?? "";
+        var status = Ui.Text("", 13, wrap: true);
+        void Refresh()
+        {
+            status.Text = Telegram.Status ?? "";
+            status.IsVisible = Telegram.Status != null;
+            status.Foreground = Telegram.Failed ? Ui.Orange : Ui.Green;
+            if (chat.Text != Telegram.Chat && !chat.IsFocused) chat.Text = Telegram.Chat;
+        }
+        Telegram.Changed += Refresh;
+        unsubscribe = () => Telegram.Changed -= Refresh;
+        Refresh();
+        var choice = new StackPanel { Spacing = 4, IsVisible = false };
+        Button find = null!, test = null!;
+        async void Run(Func<Task> work)
+        {
+            find.IsEnabled = test.IsEnabled = false;
+            try { await work(); } finally { find.IsEnabled = test.IsEnabled = true; }
+        }
+        find = Ui.Button("Найти чат", () => Run(async () =>
+        {
+            choice.IsVisible = false;
+            choice.Children.Clear();
+            var list = await Telegram.FindChats();
+            chat.Text = Telegram.Chat;
+            if (list.Count < 2) return;
+            foreach (var (id, title) in list)
+                choice.Children.Add(Ui.Button(title, () => { chat.Text = id; choice.IsVisible = false; }));
+            choice.IsVisible = true;
+        }));
+        test = Ui.Button("Отправить проверку", () => Run(Telegram.Test));
+        test.HorizontalAlignment = HorizontalAlignment.Left;
+        return Ui.V(8,
+            Ui.Caption("Создайте бота у @BotFather и вставьте его токен. Затем напишите боту любое сообщение и нажмите «Найти чат»."),
+            Ui.Row(8, token), Ui.Row(8, chat, find), choice, test, status).Also(v => v.Margin = new Thickness(28, -6, 0, 0));
     }
 
     static Window Dialog(string title, double width) => new()
@@ -628,6 +906,16 @@ public sealed class MonitorTool : ToolView
         comment.MaxLength = MaxComment;
         var group = Ui.Field("например, Камеры или Филиал 2", t.Group ?? "", mono: false);
         group.MaxLength = MaxGroup;
+        // без самого узла и тех, кто зависит от него
+        var parents = _targets.Where(x => x != t && !Depends(x, t.Id)).ToList();
+        var parentBox = Ui.Combo(parents.Select(x => x.FullLabel).Prepend("ни от кого"), Math.Max(0, parents.FindIndex(x => x.Id == t.Parent) + 1), _ => { });
+        parentBox.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var mates = GroupMates(t, t.Group);
+        var wasWhole = mates.Count > 0 && mates.All(m => Depends(m, t.Id));
+        var whole = Ui.Check("Вся группа зависит от этого узла", wasWhole, _ => { });
+        whole.IsVisible = mates.Count > 0;
+        whole.Margin = new Thickness(110, 0, 0, 0);
+        group.TextChanged += (_, _) => whole.IsVisible = GroupMates(t, group.Text).Count > 0;
         var error = Ui.Text("", 13, Ui.Red, wrap: true);
         error.IsVisible = false;
         Control Line(string key, Control c) => new Grid
@@ -651,11 +939,14 @@ public sealed class MonitorTool : ToolView
             if (kind != Kind.Http) a = Validator.Host(a)!;
             t.Comment = Target.Clean(comment.Text);
             t.Group = CanonicalGroup(group.Text);
+            t.Parent = parentBox.SelectedIndex > 0 && _targets.Contains(parents[parentBox.SelectedIndex - 1]) ? parents[parentBox.SelectedIndex - 1].Id : null;
+            if (whole.IsVisible && whole.IsChecked == true != wasWhole) BindGroup(t, !wasWhole);
             if (kind != t.Kind || a != t.Address || p != t.Port)
             {
                 (t.Kind, t.Address, t.Port) = (kind, a, p);
                 _status.Remove(t.Id);
                 CloseOutage(t.Id, Mark.Stopped);
+                MonitorHistory.Remove(t.Id);
                 if (_cts != null && _targets.Contains(t)) _ = Probe(t);
             }
             Save();
@@ -671,7 +962,9 @@ public sealed class MonitorTool : ToolView
         w.Content = Ui.V(10,
             Ui.Headline("Узел"),
             Line("Проверка", kindBox), Line("Адрес", address), portLine, Line("Комментарий", comment), Line("Группа", Ui.Row(4, group, GroupPicker(group))),
+            Line("Зависит от", parentBox), whole,
             error,
+            Ui.Caption("Если узел виден через другой, например камеры через роутер филиала, укажите его в «Зависит от»: когда роутер упадёт, придёт одно уведомление, а не по одному на каждую камеру."),
             Ui.Caption("Комментарий виден в списке, в уведомлениях и в отчётах. При смене адреса, порта или типа статистика узла начинается заново."),
             buttons).Also(v => v.Margin = new Thickness(18));
         ShowDialog(w);
@@ -679,11 +972,12 @@ public sealed class MonitorTool : ToolView
 
     // ---------- Журнал падений ----------
 
-    void OpenOutage(Target t, DateTime since, string reason)
+    void OpenOutage(Target t, DateTime since, string reason, int behind)
     {
         // Запись могла остаться с прошлого запуска: узел всё это время лежал.
         if (_outages.Any(o => o.TargetId == t.Id && o.End == null)) return;
         _outages.Add(new Outage { TargetId = t.Id, Label = t.Label, Comment = t.Comment, Reason = reason, Start = since });
+        Telegram.Down(_outages[^1], t.Group, behind);
         if (_outages.Count > MaxOutages) _outages.RemoveRange(0, _outages.Count - MaxOutages);
         SaveLog();
     }
@@ -693,6 +987,7 @@ public sealed class MonitorTool : ToolView
         if (_outages.FindLast(o => o.TargetId == id && o.End == null) is not { } o) return;
         o.End = DateTime.Now;
         o.Mark = mark;
+        if (mark != Mark.Stopped) Telegram.Up(o, _targets.Find(t => t.Id == id)?.Group);
         SaveLog();
     }
 
@@ -700,6 +995,49 @@ public sealed class MonitorTool : ToolView
     {
         Prefs.SetList("monitor.log", _outages);
         UpdateLogButton();
+    }
+
+    /// <summary>История узла: доступность за сутки, неделю и месяц, график отклика, таблица по часам или дням.</summary>
+    void ShowHistory(Target t)
+    {
+        var w = Dialog($"История: {t.Label}", 860);
+        w.Height = 660;
+        // отрезок графика и их число; строка таблицы (час или день) и число строк
+        (int Step, int Count, int Row, int Rows)[] periods = [(600, 144, 3600, 24), (3600, 168, 86400, 7), (6 * 3600, 120, 86400, 30)];
+        var index = 0;
+        StatCard day = new("Доступность за сутки"), week = new("За 7 дней"), month = new("За 30 дней"), avg = new("Средний отклик, 30 дней");
+        var chart = new HistoryChart { Height = 210 };
+        var table = new Table(["Время", "", "Доступность", "Средний отклик", "Наибольший", "Проверок", "Падений"], ["*", "16", "*", "*", "*", "*", "*"], "За этот период проверок не было");
+        void Fill()
+        {
+            var p = periods[index];
+            var sums = new[] { 1, 7, 30 }.Select(d => MonitorHistory.Total(t.Id, d * 86400)).ToList();
+            day.Set(MonitorHistory.Percent(sums[0].Share));
+            week.Set(MonitorHistory.Percent(sums[1].Share));
+            month.Set(MonitorHistory.Percent(sums[2].Share));
+            avg.Set(Fmt.Ms(sums[2].Avg));
+            chart.Set(MonitorHistory.Series(t.Id, p.Step, p.Count), index > 0);
+            var ru = System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
+            table.SetRows(MonitorHistory.Series(t.Id, p.Row, p.Rows).Where(b => b.Total > 0).Reverse().Select(b =>
+            {
+                var falls = _outages.Count(o => o.TargetId == t.Id && o.Start >= b.Time && o.Start < b.Time.AddSeconds(b.Seconds));
+                return new Table.Row(Table.Cell(b.Time.ToString(index == 0 ? "HH:mm" : "dd.MM, ddd", ru)), Ui.Text("●", 11, MonitorHistory.Color(b.Share)),
+                    Table.Cell(MonitorHistory.Percent(b.Share)), Table.Cell(Fmt.Ms(b.Avg)), Table.Cell(b.Ok > 0 ? Fmt.Ms(b.Max) : "—"),
+                    Table.Cell(b.Total.ToString()), Table.Cell(falls > 0 ? falls.ToString() : "—"));
+            }));
+        }
+        var pick = Ui.Combo(["Сутки", "Неделя", "Месяц"], 0, i => { index = i; Fill(); }, 120);
+        Fill();
+        var top = Ui.V(12,
+            Ui.Row(12, Ui.V(2, Ui.Headline(t.Label), Ui.Caption(t.Comment ?? Target.Title(t.Kind))), pick),
+            Ui.Columns(8, day, week, month, avg), chart);
+        top.Margin = new Thickness(0, 0, 0, 12);
+        DockPanel.SetDock(top, Dock.Top);
+        var note = Ui.Caption("Доступность — доля удачных проверок. Время на паузе и когда мониторинг не работал не учитывается.");
+        note.Margin = new Thickness(0, 10, 0, 0);
+        DockPanel.SetDock(note, Dock.Bottom);
+        w.Content = new DockPanel { Margin = new Thickness(16), Children = { top, note, table } };
+        ShowDialog(w);
     }
 
     void UpdateLogButton() => _logText.Text = $"Журнал ({_outages.Count})";
@@ -738,9 +1076,11 @@ public sealed class MonitorTool : ToolView
 
     void Remove(Target t)
     {
+        foreach (var x in _targets.Where(x => x.Parent == t.Id)) x.Parent = t.Parent;
         _targets.Remove(t);
         _status.Remove(t.Id);
         CloseOutage(t.Id, Mark.Stopped);
+        MonitorHistory.Remove(t.Id);
         Save();
         Render();
     }
@@ -757,6 +1097,8 @@ public sealed class MonitorTool : ToolView
             while (!cts.IsCancellationRequested)
             {
                 await Task.WhenAll(_targets.ToList().Select(Probe));
+                if (cts.IsCancellationRequested) break;
+                Settle();
                 _last.Text = $"проверено {Fmt.Time(DateTime.Now)}";
                 await Task.Delay(TimeSpan.FromSeconds(_interval), cts.Token);
             }
@@ -822,10 +1164,12 @@ public sealed class MonitorTool : ToolView
 
     async Task Probe(Target t)
     {
+        if (t.Paused) return;
         // Проверяем копию: адрес могут изменить, пока идёт проверка, — тогда результат уже не нужен.
         var c = new Target { Kind = t.Kind, Address = t.Address, Port = t.Port };
         var (ms, err) = await Task.Run(() => Check(c));
-        if (!_targets.Contains(t) || t.Kind != c.Kind || t.Address != c.Address || t.Port != c.Port) return;
+        if (t.Paused || !_targets.Contains(t) || t.Kind != c.Kind || t.Address != c.Address || t.Port != c.Port) return;
+        MonitorHistory.Record(t.Id, ms);
         if (!_status.TryGetValue(t.Id, out var s)) _status[t.Id] = s = new Status();
         var now = DateTime.Now;
         // Был ли перерыв в проверках (перезапуск, пауза, сон компьютера).
@@ -837,11 +1181,11 @@ public sealed class MonitorTool : ToolView
         s.LastMs = ms; s.LastError = err;
         if (ms != null)
         {
-            s.Successes++; s.FailStreak = 0;
+            s.Successes++; s.FailStreak = 0; s.Free();
             CloseOutage(t.Id, gap ? Mark.Approx : Mark.None);
             if (s.Up != true)
             {
-                if (s.AlertedDown && _notify) Notifier.Send($"Снова доступен: {t.FullLabel}", $"Был недоступен {Fmt.Duration(now - s.Since)}");
+                if (s.AlertedDown && _notify && !QuietHours.Active) Notifier.Send($"Снова доступен: {t.FullLabel}", $"Был недоступен {Fmt.Duration(now - s.Since)}");
                 s.Up = true; s.Since = now; s.AlertedDown = false;
             }
         }
@@ -850,12 +1194,38 @@ public sealed class MonitorTool : ToolView
             s.FailStreak++;
             if (s.FailStreak == 1) s.FailSince = now;
             if (s.Up == null || (s.Up == true && s.FailStreak >= FailThreshold)) { s.Up = false; s.Since = now; }
-            if (s.Up == false && !s.AlertedDown && s.FailStreak >= FailThreshold)
+        }
+        Render();
+    }
+
+    /// <summary>После каждого круга проверок: о каких падениях сообщить. Ждём весь круг, чтобы знать, жив ли узел, от которого зависит упавший.</summary>
+    void Settle()
+    {
+        var now = DateTime.Now;
+        foreach (var t in _targets.Where(t => !t.Paused))
+        {
+            if (_status.GetValueOrDefault(t.Id) is not { Up: false, AlertedDown: false } s) continue;
+            if (RootCause(t) is { } c)
             {
-                s.AlertedDown = true;
-                OpenOutage(t, s.FailSince, err ?? "нет ответа");
-                if (_notify) Notifier.Send($"Недоступен: {t.FullLabel}", err ?? "нет ответа");
+                s.Cause = c.Id;
+                if (_status[c.Id].Up == false) s.Held = true;
+                s.FreeSince = null;
+                continue;
             }
+            s.Cause = null;
+            if (s.Held)
+            {
+                s.FreeSince ??= now;
+                if ((now - s.FreeSince.Value).TotalSeconds < GraceSeconds) continue;
+                s.Held = false;
+            }
+            // В тихие часы ждём: если узел не поднимется до их конца, падение запишется тогда, с настоящим началом.
+            if (s.FailStreak < FailThreshold || QuietHours.Active) continue;
+            s.AlertedDown = true;
+            var reason = s.LastError ?? "нет ответа";
+            var behind = _targets.Count(x => !x.Paused && _status.GetValueOrDefault(x.Id) is { FailStreak: > 0, AlertedDown: false } && Depends(x, t.Id));
+            OpenOutage(t, s.FailSince, reason, behind);
+            if (_notify) Notifier.Send($"Недоступен: {t.FullLabel}", reason + (behind > 0 ? $". За ним недоступны ещё узлы: {behind}" : ""));
         }
         Render();
     }
@@ -867,41 +1237,50 @@ public sealed class MonitorTool : ToolView
         _count.Set(_targets.Count.ToString());
         _up.Set(up.ToString(), up > 0 ? Ui.Green : null);
         _down.Set(down.ToString(), down > 0 ? Ui.Red : null);
-        _state.Set(_cts != null ? "идёт" : "остановлен", _cts != null ? Ui.Green : Ui.Secondary);
+        _state.Set(_cts == null ? "остановлен" : QuietHours.Active ? "тихие часы" : "идёт", _cts != null ? Ui.Green : Ui.Secondary);
         _groupPick.IsVisible = HasGroups;
         var now = DateTime.Now;
         Table.Row Node(Target t)
         {
             var s = _status.GetValueOrDefault(t.Id);
-            var dot = Ui.Text("●", 12, s?.Up == true ? Ui.Green : s?.Up == false ? Ui.Red : Ui.Secondary);
+            var cause = CauseOf(t);
+            var dot = Ui.Text("●", 12, s?.Up == true ? Ui.Green : s?.Up == false ? cause != null ? Ui.Orange : Ui.Red : Ui.Secondary);
             var bars = new HistoryBars { Capacity = 25, Width = 100, Height = 16 };
             bars.Set(s?.History ?? []);
+            var past = new Button { Content = s?.History.Count > 0 ? bars : Ui.Icon(MaterialIconKind.ChartLine, 15, Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(0, 4), BorderThickness = new Thickness(0) };
+            ToolTip.SetTip(past, "История за 30 дней");
+            past.Click += (_, _) => ShowHistory(t);
             var del = new Button { Content = Ui.Icon(MaterialIconKind.TrashCanOutline, 15, Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(4) };
             ToolTip.SetTip(del, "Убрать из списка");
             del.Click += (_, _) => Remove(t);
             var edit = new Button { Content = Ui.Icon(MaterialIconKind.Pencil, 15, Ui.Secondary), Background = Brushes.Transparent, Padding = new Thickness(4) };
             ToolTip.SetTip(edit, "Изменить");
             edit.Click += (_, _) => Edit(t);
-            var node = Table.Cell2(t.Label, Target.Title(t.Kind), mono: true);
-            ToolTip.SetTip(node, t.Label);
+            var parent = Find(t.Parent);
+            var node = Table.Cell2(t.Label, Target.Title(t.Kind) + (parent != null ? $" · за «{parent.ShortName}»" : ""), mono: true);
+            ToolTip.SetTip(node, t.Label + (parent != null ? $"\nЗависит от узла {parent.FullLabel}" : ""));
+            var answer = Table.Cell(t.Paused ? "пауза" : s?.LastMs is { } ms ? Fmt.Ms(ms) : cause != null ? "нет связи" : s?.LastError ?? "—", cause != null ? Ui.Orange : s?.LastError != null ? Ui.Red : null);
+            if (cause != null) ToolTip.SetTip(answer, $"Не отвечает узел {cause.FullLabel}, от которого зависит этот. Отдельного уведомления и записи в журнале не будет.");
             var comment = Ui.Text(t.Comment ?? "—", 13, t.Comment == null ? Ui.Secondary : null, wrap: true);
             comment.MaxLines = 2;
             comment.TextTrimming = TextTrimming.CharacterEllipsis;
             if (t.Comment != null) ToolTip.SetTip(comment, t.Comment);
             return new Table.Row(dot,
                 node, comment,
-                Table.Cell(s?.LastMs is { } ms ? Fmt.Ms(ms) : s?.LastError ?? "—", s?.LastError != null ? Ui.Red : null),
+                answer,
                 Table.Cell(s?.Uptime is { } u ? $"{u.F(1)}%" : "—", mono: true),
-                Table.Cell(s?.Up != null ? Fmt.Duration(now - s.Since) : "—", Ui.Secondary),
-                bars, Ui.H(2, edit, del)) { Tall = true, OnDoubleClick = _ => Edit(t), ContextMenu = NodeMenu(t) };
+                Table.Cell(t.Paused ? t.PauseText : s?.Up != null ? Fmt.Duration(now - s.Since) : "—", Ui.Secondary),
+                past, Ui.H(2, PauseButton([t]), edit, del)) { Tall = true, OnDoubleClick = _ => Edit(t), ContextMenu = NodeMenu(t) };
         }
         Table.Row GroupRow(string? group, List<Target> items)
         {
-            var ups = items.Select(t => _status.GetValueOrDefault(t.Id)?.Up).ToList();
-            var text = ups.All(u => u == null) ? $"узлов: {items.Count}" : $"доступны {ups.Count(u => u == true)} из {items.Count}";
-            return new Table.Row(Ui.H(8, Ui.Text(group ?? "Без группы", 13, null, FontWeight.SemiBold), Ui.Text(text, 12, ups.Contains(false) ? Ui.Red : Ui.Secondary))) { Header = true };
+            var ups = items.Where(t => !t.Paused).Select(t => _status.GetValueOrDefault(t.Id)?.Up).ToList();
+            var text = ups.Count == 0 ? "на паузе" :
+                (ups.All(u => u == null) ? $"узлов: {items.Count}" : $"доступны {ups.Count(u => u == true)} из {ups.Count}") + (ups.Count < items.Count ? $", на паузе {items.Count - ups.Count}" : "");
+            return new Table.Row(Ui.H(8, Ui.Text(group ?? "Без группы", 13, null, FontWeight.SemiBold), Ui.Text(text, 12, ups.Contains(false) ? Ui.Red : Ui.Secondary), PauseButton(items))) { Header = true };
         }
         _table.SetRows(HasGroups ? Sections().SelectMany(g => g.Items.Select(Node).Prepend(GroupRow(g.Group, g.Items))) : _targets.Select(Node));
+        Changed?.Invoke();
     }
 
     public override RichReport? Rich()
@@ -917,7 +1296,7 @@ public sealed class MonitorTool : ToolView
         r.Table(head, (withGroups ? Sections().SelectMany(g => g.Items) : _targets).Select(t =>
         {
             var s = _status.GetValueOrDefault(t.Id);
-            var (state, tone) = s?.Up switch { true => ("доступен", RTone.Good), false => ("недоступен", RTone.Bad), _ => ("не проверен", RTone.Muted) };
+            var (state, tone) = t.Paused ? ("на паузе", RTone.Muted) : s?.Up switch { true => ("доступен", RTone.Good), false => CauseOf(t) is { } c ? ($"недоступен из-за «{c.ShortName}»", RTone.Warn) : ("недоступен", RTone.Bad), _ => ("не проверен", RTone.Muted) };
             RCell[] node = withComments ? [R.C(t.Label, mono: true), R.C(t.Comment ?? "")] : [R.C(t.Label, mono: true)];
             if (withGroups) node = [R.C(t.Group ?? "—"), .. node];
             return node.Concat(new[]
@@ -927,6 +1306,13 @@ public sealed class MonitorTool : ToolView
                 R.C(s != null ? $"{s.Checks}" : "—"), R.C(s != null ? Fmt.Duration(DateTime.Now - s.Since) : "—"),
             }).ToArray();
         }));
+        var past = _targets.Select(t => (T: t, P: new[] { 1, 7, 30 }.Select(d => MonitorHistory.Total(t.Id, d * 86400)).ToArray())).Where(x => x.P[2].Total > 0).ToList();
+        if (past.Count > 0)
+        {
+            r.Heading("Доступность за период");
+            r.Table(["Узел", "Комментарий", ">Сутки", ">7 дней", ">30 дней", ">Средний отклик"], past.Select(x => new[] { R.C(x.T.Label, mono: true), R.C(x.T.Comment ?? "") }
+                .Concat(x.P.Select(p => R.C(MonitorHistory.Percent(p.Share), (p.Share ?? 1) < 0.99 ? RTone.Warn : RTone.Plain))).Append(R.C(Fmt.Ms(x.P[2].Avg))).ToArray()));
+        }
         if (_outages.Count > 0)
         {
             r.Heading("Журнал падений", _outages.Count > 50 ? $"последние 50 из {_outages.Count}" : null);

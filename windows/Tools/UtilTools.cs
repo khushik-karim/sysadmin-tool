@@ -300,6 +300,28 @@ public sealed class WolTool : ToolView
         RenderSaved();
     }
 
+    public List<Backup.Wake> BackupDevices() => _devices.Select(d => new Backup.Wake(d.Name, d.Mac, d.Target, d.Port)).ToList();
+
+    /// <summary>Устройства из резервной копии: у тех, что уже есть (по MAC), обновляются название и адрес.</summary>
+    public string Merge(List<Backup.Wake> list)
+    {
+        int added = 0, updated = 0, same = 0;
+        foreach (var d in list)
+        {
+            var mac = ParseMac(d.Mac)!;
+            if (_devices.Find(x => ParseMac(x.Mac) is { } m && m.AsSpan().SequenceEqual(mac)) is { } old)
+            {
+                if ((old.Name, old.Target, old.Port) == (d.Name, d.Target, d.Port)) { same++; continue; }
+                (old.Name, old.Target, old.Port) = (d.Name, d.Target, d.Port);
+                updated++;
+            }
+            else { _devices.Add(new Device { Name = d.Name, Mac = d.Mac, Target = d.Target, Port = d.Port }); added++; }
+        }
+        Prefs.SetList("wol.devices", _devices);
+        RenderSaved();
+        return Backup.Summary(added, updated, same);
+    }
+
     void RenderSaved()
     {
         _saved.Children.Clear();

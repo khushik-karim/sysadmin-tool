@@ -427,6 +427,37 @@ public sealed class LanTool : ToolView
         UpdateHistoryButton();
     }
 
+    // ---------- Резервная копия ----------
+
+    public List<Backup.Device> BackupDevices() => _history.Values
+        .Select(k => new Backup.Device(Backup.Mac(k.Mac) ?? "", k.Ip, k.Name ?? "", k.Label, k.Note, DeviceKinds.Parse(k.Kind), k.First, k.Last)).ToList();
+
+    /// <summary>Устройства из резервной копии: имя, заметка и тип берутся из файла, если они там есть.</summary>
+    public string Merge(List<Backup.Device> list)
+    {
+        int added = 0, updated = 0, same = 0, noMac = 0;
+        foreach (var d in list)
+        {
+            if (!CanEdit(d.Mac)) { noMac++; continue; }
+            var kind = d.Kind?.Key();
+            if (_history.TryGetValue(d.Mac, out var k))
+            {
+                var next = (d.Label ?? k.Label, d.Note ?? k.Note, kind ?? k.Kind);
+                if (next == (k.Label, k.Note, k.Kind)) { same++; continue; }
+                (k.Label, k.Note, k.Kind) = next;
+                updated++;
+            }
+            else
+            {
+                _history[d.Mac] = new Known { Key = d.Mac, Ip = d.Ip, Mac = d.Mac, Name = d.Name.Length > 0 ? d.Name : null, First = d.First, Last = d.Last, Label = d.Label, Note = d.Note, Kind = kind };
+                added++;
+            }
+        }
+        SaveHistory();
+        Render();
+        return Backup.Summary(added, updated, same, noMac);
+    }
+
     void UpdateHistoryButton() => ToolTip.SetTip(_historyButton, $"Известных устройств: {_history.Count}");
 
     void Render()

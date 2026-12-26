@@ -64,7 +64,27 @@ enum NetInfo {
                 if let mac = macAddress(sa) { dict[name]?.mac = mac }
             }
         }
+        let real = macLock.withLock { macs }
+        for (n, m) in real where dict[n]?.mac == hiddenMac { dict[n]?.mac = m }
         return order.compactMap { dict[$0] }
+    }
+
+    /// Новые версии macOS вместо MAC-адреса отдают программам эту заглушку; системной ifconfig виден настоящий.
+    private static let hiddenMac = "02:00:00:00:00:00"
+    private static let macLock = NSLock()
+    nonisolated(unsafe) private static var macs: [String: String] = [:]
+
+    /// Узнаёт настоящие MAC для `interfaces()`. Частный адрес Wi-Fi меняется от сети к сети, поэтому вызывается перед показом.
+    static func loadMacs() async {
+        guard interfaces().contains(where: { $0.mac == hiddenMac }) || !macLock.withLock({ macs.isEmpty }) else { return }
+        let r = await Shell.run("/sbin/ifconfig", ["-a"], timeout: 5)
+        var out: [String: String] = [:], name = ""
+        for l in r.output.split(separator: "\n") {
+            if let c = l.first, !c.isWhitespace { name = String(l.prefix { $0 != ":" }) }
+            let t = l.split(separator: " ")
+            if t.count > 1, t[0].trimmingCharacters(in: .whitespaces) == "ether" { out[name] = String(t[1]) }
+        }
+        macLock.withLock { macs = out }
     }
 
     private static func numericHost(_ sa: UnsafeMutablePointer<sockaddr>) -> String {

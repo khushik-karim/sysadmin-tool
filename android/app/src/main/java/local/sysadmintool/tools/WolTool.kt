@@ -121,6 +121,23 @@ class WolState(private val ctx: Context) {
         status = "Сохранено: ${d.name}"; statusOk = true
     }
 
+    /** Устройства из резервной копии: у тех, что уже есть (по MAC), обновляются название и адрес. */
+    fun merge(list: List<local.sysadmintool.core.Backup.Wake>): String {
+        var added = 0; var updated = 0; var same = 0
+        for (d in list) {
+            val mac = Wol.parseMac(d.mac)
+            val i = devices.indexOfFirst { x -> Wol.parseMac(x.mac)?.contentEquals(mac) == true }
+            val new = WolDevice(d.name, if (i >= 0) devices[i].mac else d.mac, d.target, d.port)
+            when {
+                i < 0 -> { devices += new; added++ }
+                devices[i] == new -> same++
+                else -> { devices[i] = new; updated++ }
+            }
+        }
+        save()
+        return local.sysadmintool.core.Backup.summary(added, updated, same)
+    }
+
     fun remove(d: WolDevice) { devices.remove(d); save() }
 }
 

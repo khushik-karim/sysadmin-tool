@@ -18,8 +18,12 @@ namespace SysAdminTool;
 static class Program
 {
     [STAThread]
-    public static void Main(string[] args) =>
+    public static void Main(string[] args)
+    {
+        // Второй запуск только показывает окно уже работающей программы (она могла остаться в трее).
+        if (!SingleInstance.Claim()) return;
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
 
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace();
@@ -44,7 +48,16 @@ public sealed class App : Application
             if (e.Exception is Avalonia.Automation.ElementNotEnabledException) e.Handled = true;
         };
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow();
+        {
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var window = new MainWindow();
+            Tray.Setup(this, desktop, window);
+            var hidden = BackgroundMode.Enabled && desktop.Args?.Contains("--background") == true;
+            if (!hidden) desktop.MainWindow = window;
+            window.StartBackgroundTasks();
+            SingleInstance.Listen(() => Ui.Post(window.Reveal));
+            Autostart.Refresh();
+        }
         base.OnFrameworkInitializationCompleted();
     }
 }
@@ -78,11 +91,15 @@ public static class ToolList
         new("lan", "Сканер LAN / ARP", "Поиск устройств в локальной сети (ping-sweep + ARP-таблица)", MaterialIconKind.Monitor, "Сеть", () => new LanTool()),
         new("netmap", "Карта сети", "Схема локальной сети: роутер и устройства по типам", MaterialIconKind.SitemapOutline, "Сеть", () => new NetMapTool()),
         new("discovery", "Сервисы в сети", "Принтеры, AirPlay, Chromecast, NAS, умный дом и другие сервисы: Bonjour (mDNS) и UPnP (SSDP)", MaterialIconKind.Cast, "Сеть", () => new DiscoveryTool()),
+        new("internet", "Не работает интернет", "Одна кнопка: где обрыв и что делать", MaterialIconKind.Stethoscope, "Диагностика", () => new InetTool()),
         new("ping", "Ping", "Проверка доступности узла, задержки, потерь и джиттера", MaterialIconKind.Pulse, "Диагностика", () => new PingTool()),
         new("traceroute", "Traceroute", "Маршрут пакетов до узла по хопам", MaterialIconKind.Routes, "Диагностика", () => new TraceTool()),
         new("mtr", "MTR", "Traceroute и ping вместе: потери и задержка на каждом участке маршрута", MaterialIconKind.ChartBar, "Диагностика", () => new MtrTool()),
         new("speedtest", "Тест скорости", "Скорость скачивания и отдачи, задержка и джиттер через серверы Cloudflare", MaterialIconKind.Speedometer, "Диагностика", () => new SpeedTestTool()),
+        new("lanspeed", "Скорость LAN", "Скорость между двумя устройствами в вашей сети, без интернета", MaterialIconKind.SwapHorizontal, "Диагностика", () => new LanSpeedTool()),
         new("monitor", "Мониторинг", "Проверка узлов по расписанию: ping, TCP-порт или HTTP, с уведомлением о падении и восстановлении", MaterialIconKind.HeartPulse, "Диагностика", () => new MonitorTool()),
+        new("snmp", "SNMP", "Нагрузка портов, ошибки, время работы и температура роутера, коммутатора или сервера", MaterialIconKind.Gauge, "Диагностика", () => new SnmpTool()),
+        new("dhcp", "Проверка DHCP", "Какие серверы раздают адреса в вашей сети и нет ли среди них лишнего", MaterialIconKind.Server, "Диагностика", () => new DhcpTool()),
         new("portscan", "Сканер портов", "TCP connect-сканирование. Сканируйте только свои узлы или с разрешения владельца.", MaterialIconKind.DoorOpen, "Диагностика", () => new PortScanTool()),
         new("dns", "DNS Lookup", "Запросы DNS-записей и сравнение публичных резолверов", MaterialIconKind.Web, "DNS и веб", () => new DnsTool()),
         new("whois", "Whois", "Регистрационные данные домена, IP-адреса или AS", MaterialIconKind.CardAccountDetails, "DNS и веб", () => new WhoisTool()),
@@ -95,13 +112,14 @@ public static class ToolList
         new("ipcalc", "IP калькулятор", "Расчёт подсетей IPv4/IPv6: маска, диапазон, broadcast, разбиение", MaterialIconKind.Calculator, "Утилиты", () => new IpCalcTool()),
         new("wol", "Wake-on-LAN", "Удалённое включение компьютеров magic-пакетом", MaterialIconKind.Power, "Утилиты", () => new WolTool()),
         new("converters", "Конвертеры", "Base64, хэши, JWT, Unix-время, пароли и UUID — всё считается локально", MaterialIconKind.SwapHorizontal, "Утилиты", () => new ConvertersTool()),
+        new("backup", "Резервная копия", "Перенос узлов, имён и списков на другой компьютер или телефон одним файлом", MaterialIconKind.BackupRestore, "Утилиты", () => new BackupTool()),
     ];
 }
 
 /// <summary>Переход в другой инструмент с подставленным адресом (из меню устройства).</summary>
 public static class ToolRouter
 {
-    public enum Action { Ping, Mtr, PortScan, Wake, Monitor, Certs }
+    public enum Action { Ping, Mtr, Snmp, PortScan, Wake, Monitor, Certs }
     public sealed record Request(Action Action, string Host, string Mac = "", string Name = "", int Port = 0);
 
     public static event System.Action<Request>? Requested;
@@ -132,6 +150,7 @@ public static class ToolRouter
         m.Items.Add(new Separator());
         Item("Ping", () => Send(Action.Ping, ip));
         Item("MTR (трассировка)", () => Send(Action.Mtr, ip));
+        Item("Опросить по SNMP", () => Send(Action.Snmp, ip));
         Item("Сканировать порты", () => Send(Action.PortScan, ip));
         Item("Добавить в мониторинг", () => Send(Action.Monitor, ip, name: name ?? ""));
         if (ValidMac(mac)) Item("Разбудить (Wake-on-LAN)", () => Send(Action.Wake, ip, mac!, name ?? ""));
@@ -253,7 +272,7 @@ public sealed class MainWindow : Window
         root.Children.Add(detail);
         Content = root;
 
-        Notifier.InApp = (t, b) => _notifications?.Show(new Notification(t, b, NotificationType.Warning, TimeSpan.FromSeconds(8)));
+        Notifier.InApp = (t, b) => { if (IsVisible) _notifications?.Show(new Notification(t, b, NotificationType.Warning, TimeSpan.FromSeconds(8))); };
         ToolRouter.Requested += r => Ui.Post(() => Handle(r));
 
         var last = Prefs.String("lastTool");
@@ -262,14 +281,37 @@ public sealed class MainWindow : Window
 
         Opened += (_, _) =>
         {
-            _notifications = new WindowNotificationManager(this) { Position = NotificationPosition.BottomRight, MaxItems = 3 };
-            Task.Run(Oui.Load);
-            // Фоновые задачи, которые идут, пока открыто приложение
-            Get<MonitorTool>().ResumeIfNeeded();
-            Get<CertsTool>().StartAutoCheck();
+            _notifications ??= new WindowNotificationManager(this) { Position = NotificationPosition.BottomRight, MaxItems = 3 };
             // выбранный пункт виден в списке
             Ui.Post(() => _items[_current.Id].BringIntoView());
         };
+        Closing += (_, e) =>
+        {
+            // Завершение сеанса Windows не задерживаем
+            if (Tray.Quitting || e.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown) return;
+            if (BackgroundMode.Enabled) { e.Cancel = true; Hide(); }
+        };
+        Closed += (_, _) => Tray.Quit();
+    }
+
+    /// <summary>Фоновые задачи: идут, пока работает программа, даже если окно не открывали.</summary>
+    public void StartBackgroundTasks()
+    {
+        Task.Run(Oui.Load);
+        Get<MonitorTool>().ResumeIfNeeded();
+        Telegram.Resume();
+        Get<CertsTool>().StartAutoCheck();
+    }
+
+    public void Reveal()
+    {
+        if (Tray.Quitting) return;
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        // Windows не всегда отдаёт фокус программе из трея: коротко поднимаем окно поверх остальных
+        Topmost = true;
+        Topmost = false;
     }
 
     public T Get<T>() where T : ToolView
@@ -286,10 +328,10 @@ public sealed class MainWindow : Window
         ty = t.Id switch
         {
             "overview" => typeof(OverviewTool), "wifi" => typeof(WifiTool), "lan" => typeof(LanTool), "netmap" => typeof(NetMapTool), "zone" => typeof(ZoneTool), "discovery" => typeof(DiscoveryTool),
-            "ping" => typeof(PingTool), "traceroute" => typeof(TraceTool), "mtr" => typeof(MtrTool), "speedtest" => typeof(SpeedTestTool),
+            "ping" => typeof(PingTool), "traceroute" => typeof(TraceTool), "mtr" => typeof(MtrTool), "snmp" => typeof(SnmpTool), "speedtest" => typeof(SpeedTestTool), "lanspeed" => typeof(LanSpeedTool), "dhcp" => typeof(DhcpTool), "internet" => typeof(InetTool),
             "monitor" => typeof(MonitorTool), "portscan" => typeof(PortScanTool), "dns" => typeof(DnsTool), "whois" => typeof(WhoisTool),
             "propagation" => typeof(PropagationTool), "http" => typeof(HttpTool), "certs" => typeof(CertsTool), "mail" => typeof(MailTool),
-            "dnsbl" => typeof(DnsblTool), "ipcalc" => typeof(IpCalcTool), "wol" => typeof(WolTool), _ => typeof(ConvertersTool),
+            "dnsbl" => typeof(DnsblTool), "ipcalc" => typeof(IpCalcTool), "wol" => typeof(WolTool), "backup" => typeof(BackupTool), _ => typeof(ConvertersTool),
         };
         return TypeCache[t.Id] = ty;
     }
@@ -329,6 +371,7 @@ public sealed class MainWindow : Window
         {
             case ToolRouter.Action.Ping: SelectTool<PingTool>(); Get<PingTool>().StartFor(r.Host); break;
             case ToolRouter.Action.Mtr: SelectTool<MtrTool>(); Get<MtrTool>().StartFor(r.Host); break;
+            case ToolRouter.Action.Snmp: SelectTool<SnmpTool>(); Get<SnmpTool>().StartFor(r.Host); break;
             case ToolRouter.Action.PortScan: SelectTool<PortScanTool>(); Get<PortScanTool>().StartFor(r.Host, r.Port); break;
             case ToolRouter.Action.Wake: SelectTool<WolTool>(); Get<WolTool>().WakeFor(r.Mac, r.Name); break;
             case ToolRouter.Action.Monitor: SelectTool<MonitorTool>(); Get<MonitorTool>().AddPing(r.Host); break;

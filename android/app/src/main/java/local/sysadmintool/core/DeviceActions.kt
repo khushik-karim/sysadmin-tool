@@ -19,7 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 
 /** Переход в другой инструмент с подставленным адресом (из меню устройства). */
 object ToolRouter {
-    enum class Action { PING, MTR, PORTSCAN, WAKE, MONITOR }
+    enum class Action { PING, MTR, SNMP, PORTSCAN, WAKE, MONITOR }
     data class Request(val action: Action, val host: String, val mac: String = "", val name: String = "", val port: Int = 0)
 
     var request by mutableStateOf<Request?>(null)
@@ -58,6 +58,7 @@ fun DeviceMenu(
         HorizontalDivider()
         item("Ping") { ToolRouter.send(ToolRouter.Action.PING, ip) }()
         item("MTR (трассировка)") { ToolRouter.send(ToolRouter.Action.MTR, ip) }()
+        item("Опросить по SNMP") { ToolRouter.send(ToolRouter.Action.SNMP, ip) }()
         item("Сканировать порты") { ToolRouter.send(ToolRouter.Action.PORTSCAN, ip) }()
         item("Добавить в мониторинг") { ToolRouter.send(ToolRouter.Action.MONITOR, ip, name = name.orEmpty()) }()
         if (validMac(mac)) item("Разбудить (Wake-on-LAN)") { ToolRouter.send(ToolRouter.Action.WAKE, ip, mac!!, name.orEmpty()) }()

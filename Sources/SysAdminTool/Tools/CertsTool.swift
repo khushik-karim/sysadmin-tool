@@ -100,6 +100,8 @@ enum CertFetcher {
 
 @MainActor
 final class CertsModel: ObservableObject {
+    static let shared = CertsModel()
+
     @Published var targets: [CertTarget] = Store.load("certs.targets", as: [CertTarget].self)
         ?? [CertTarget(host: "github.com"), CertTarget(host: "wikipedia.org"), CertTarget(host: "expired.badssl.com")]
     @Published var results: [String: CertCheck] = [:]
@@ -143,6 +145,16 @@ final class CertsModel: ObservableObject {
         Store.save("certs.targets", targets)
         newHost = ""
         Task { await check([t]) }
+    }
+
+    /// Сайты из резервной копии; если список ещё не меняли, примеры из него не нужны.
+    func merge(_ list: [CertTarget]) -> String {
+        if UserDefaults.standard.data(forKey: "certs.targets") == nil, !list.isEmpty { targets = []; results = [:] }
+        let new = list.filter { !targets.contains($0) }
+        targets += new
+        Store.save("certs.targets", targets)
+        if !new.isEmpty { Task { await check(new) } }
+        return Backup.summary(new.count, 0, list.count - new.count)
     }
 
     func remove(_ t: CertTarget) {

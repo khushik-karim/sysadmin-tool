@@ -94,6 +94,24 @@ final class WOLModel: ObservableObject {
         }
     }
 
+    /// Устройства из резервной копии: у тех, что уже есть (по MAC), обновляются название и адрес.
+    func merge(_ list: [Backup.Wake]) -> String {
+        var all = devices, added = 0, updated = 0, same = 0
+        for d in list {
+            let port = UInt16(clamping: d.port)
+            if let i = all.firstIndex(where: { Backup.mac($0.mac) == d.mac || WakeOnLAN.macBytes($0.mac) == WakeOnLAN.macBytes(d.mac) }) {
+                if all[i].name == d.name, all[i].broadcast == d.target, all[i].port == port { same += 1; continue }
+                (all[i].name, all[i].broadcast, all[i].port) = (d.name, d.target, port)
+                updated += 1
+            } else {
+                all.append(WOLDevice(name: d.name, mac: d.mac, broadcast: d.target, port: port))
+                added += 1
+            }
+        }
+        devices = all
+        return Backup.summary(added, updated, same)
+    }
+
     func addDevice() {
         guard WakeOnLAN.macBytes(mac) != nil else { message = ("Некорректный MAC-адрес", false); return }
         let title = name.isEmpty ? mac : name

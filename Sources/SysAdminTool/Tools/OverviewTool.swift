@@ -17,6 +17,7 @@ final class OverviewModel: ObservableObject {
     let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
 
     func refresh() async {
+        await NetInfo.loadMacs()
         var list = NetInfo.interfaces()
         let ports = await NetInfo.hardwarePorts()
         for i in list.indices { list[i].displayName = ports[list[i].name] }

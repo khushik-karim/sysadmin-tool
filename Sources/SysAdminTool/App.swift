@@ -6,7 +6,7 @@ struct SysAdminToolApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        WindowGroup("SysAdmin Tool") {
+        WindowGroup("SysAdmin Tool", id: Background.windowID) {
             ContentView()
                 .frame(minWidth: 1050, minHeight: 680)
         }
@@ -23,18 +23,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         Notifier.setUp()
+        // Фоновые задачи не привязаны к окну: с работой в фоне они идут и без него.
+        MonitorModel.shared.resumeIfNeeded()
+        Telegram.shared.resume()
+        Task { await CertsModel.shared.autoCheckLoop() }
+        StatusBar.shared.refresh()
+        if Background.enabled, Background.startedHidden {
+            DispatchQueue.main.async {
+                Background.mainWindows.forEach { $0.close() }
+                NSApp.setActivationPolicy(.accessory)
+            }
+        }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Повторное открытие из Finder или Launchpad, когда окна закрыты: сам SwiftUI без значка в Dock окно не показывает.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if hasVisibleWindows { return true }
+        StatusBar.shared.openApp()
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { MonitorHistory.shared.flushAll() }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !Background.enabled }
 }
 
 // MARK: - Навигация
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, heatmap, interference, lan, netmap, discovery
-    case ping, traceroute, mtr, speedtest, monitor, portscan
+    case internet, ping, traceroute, mtr, speedtest, lanspeed, monitor, snmp, dhcp, portscan
     case dns, whois, propagation, zone, http, certs, mail, dnsbl
-    case ipcalc, wol, converters
+    case ipcalc, wol, converters, backup
 
     var id: String { rawValue }
 
@@ -51,7 +71,11 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .traceroute: "Traceroute"
         case .mtr: "MTR"
         case .speedtest: "Тест скорости"
+        case .lanspeed: "Скорость LAN"
         case .monitor: "Мониторинг"
+        case .snmp: "SNMP"
+        case .dhcp: "Проверка DHCP"
+        case .internet: "Не работает интернет"
         case .portscan: "Сканер портов"
         case .dns: "DNS Lookup"
         case .whois: "Whois"
@@ -63,6 +87,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .dnsbl: "Спам-списки"
         case .ipcalc: "IP калькулятор"
         case .wol: "Wake-on-LAN"
+        case .backup: "Резервная копия"
         case .converters: "Конвертеры"
         }
     }
@@ -80,7 +105,11 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .traceroute: "point.topleft.down.to.point.bottomright.curvepath"
         case .mtr: "chart.bar.xaxis"
         case .speedtest: "speedometer"
+        case .lanspeed: "arrow.left.arrow.right"
         case .monitor: "heart.text.square"
+        case .snmp: "gauge.with.dots.needle.67percent"
+        case .dhcp: "server.rack"
+        case .internet: "stethoscope"
         case .portscan: "door.left.hand.open"
         case .dns: "globe"
         case .whois: "person.text.rectangle"
@@ -92,6 +121,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .dnsbl: "hand.raised.slash"
         case .ipcalc: "function"
         case .wol: "power"
+        case .backup: "externaldrive.badge.timemachine"
         case .converters: "arrow.left.arrow.right.square"
         }
     }
@@ -99,9 +129,9 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     var section: String {
         switch self {
         case .overview, .wifi, .heatmap, .interference, .lan, .netmap, .discovery: "Сеть"
-        case .ping, .traceroute, .mtr, .portscan, .monitor, .speedtest: "Диагностика"
+        case .internet, .ping, .traceroute, .mtr, .portscan, .monitor, .snmp, .speedtest, .lanspeed, .dhcp: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .zone, .dnsbl, .certs: "DNS и веб"
-        case .ipcalc, .wol, .converters: "Утилиты"
+        case .ipcalc, .wol, .converters, .backup: "Утилиты"
         }
     }
 
@@ -109,6 +139,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
 }
 
 struct ContentView: View {
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("lastTool") private var lastTool = Tool.overview.rawValue
     @State private var selection: Tool?
 
@@ -122,6 +153,7 @@ struct ContentView: View {
     @StateObject private var ping = PingModel()
     @StateObject private var trace = TracerouteModel()
     @StateObject private var mtr = MTRModel()
+    @StateObject private var snmp = SnmpModel()
     @StateObject private var ports = PortScanModel()
     @StateObject private var dns = DNSModel()
     @StateObject private var whois = WhoisModel()
@@ -129,11 +161,15 @@ struct ContentView: View {
     @StateObject private var mail = MailModel()
     @StateObject private var ipcalc = IPCalcModel()
     @StateObject private var wol = WOLModel()
+    @StateObject private var backup = BackupModel()
     @StateObject private var converters = ConvertersModel()
     @StateObject private var discovery = DiscoveryModel()
     @StateObject private var speedtest = SpeedTestModel()
-    @StateObject private var certs = CertsModel()
-    @StateObject private var monitor = MonitorModel()
+    @StateObject private var lanspeed = LanSpeedModel()
+    @StateObject private var dhcp = DhcpModel()
+    @StateObject private var internet = InetModel()
+    @StateObject private var certs = CertsModel.shared
+    @StateObject private var monitor = MonitorModel.shared
     @StateObject private var dnsbl = DNSBLModel()
     @StateObject private var propagation = PropagationModel()
     @StateObject private var netmap = NetMapModel()
@@ -156,12 +192,19 @@ struct ContentView: View {
             detail(for: selection ?? .overview)
                 .navigationTitle((selection ?? .overview).title)
         }
-        .onAppear { selection = Tool(rawValue: lastTool) ?? .overview }
-        // Фоновые задачи, которые идут, пока открыто приложение.
-        .task { monitor.resumeIfNeeded() }
-        .task { await certs.autoCheckLoop() }
+        .onAppear {
+            selection = Tool(rawValue: lastTool) ?? .overview
+            NSApp.setActivationPolicy(.regular)
+            StatusBar.shared.openWindow = { openWindow(id: Background.windowID) }
+        }
+        // Без окна остаётся только значок в строке меню.
+        .onDisappear { if Background.enabled { NSApp.setActivationPolicy(.accessory) } }
         .onChange(of: selection) { if let s = selection { lastTool = s.rawValue } }
         .onReceive(ToolRouter.shared.$request.compactMap { $0 }) { handle($0) }
+        .onReceive(ToolRouter.shared.$show.compactMap { $0 }) { t in
+            // Отдельным шагом: при открытии окна onAppear выбирает последний инструмент.
+            DispatchQueue.main.async { selection = t; ToolRouter.shared.show = nil }
+        }
     }
 
     /// Действие из меню устройства: подставить адрес в нужный инструмент и открыть его.
@@ -178,6 +221,11 @@ struct ContentView: View {
             mtr.host = r.host
             selection = .mtr
             mtr.start()
+        case .snmp:
+            snmp.stop()
+            snmp.host = r.host
+            selection = .snmp
+            snmp.start()
         case .portscan:
             if ports.running { ports.stop() }
             ports.host = r.host
@@ -217,6 +265,7 @@ struct ContentView: View {
         case .ping: PingView(model: ping)
         case .traceroute: TracerouteView(model: trace)
         case .mtr: MTRView(model: mtr)
+        case .snmp: SnmpView(model: snmp)
         case .portscan: PortScanView(model: ports)
         case .dns: DNSView(model: dns)
         case .whois: WhoisView(model: whois)
@@ -224,9 +273,13 @@ struct ContentView: View {
         case .mail: MailView(model: mail)
         case .ipcalc: IPCalcView(model: ipcalc)
         case .wol: WOLView(model: wol)
+        case .backup: BackupView(model: backup, lan: lan, wol: wol)
         case .converters: ConvertersView(model: converters)
         case .discovery: DiscoveryView(model: discovery)
         case .speedtest: SpeedTestView(model: speedtest)
+        case .lanspeed: LanSpeedView(model: lanspeed)
+        case .dhcp: DhcpView(model: dhcp)
+        case .internet: InetView(model: internet)
         case .certs: CertsView(model: certs)
         case .monitor: MonitorView(model: monitor)
         case .dnsbl: DNSBLView(model: dnsbl)

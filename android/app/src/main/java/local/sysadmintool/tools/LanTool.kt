@@ -64,6 +64,7 @@ import local.sysadmintool.core.IPv4
 import local.sysadmintool.core.NetInfo
 import local.sysadmintool.core.DeviceMenu
 import local.sysadmintool.core.Prefs
+import local.sysadmintool.core.Backup
 import local.sysadmintool.ui.Orange
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -176,6 +177,32 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
                 ?: KnownDevice(k, h.ip, h.mac, name, now, now).also { if (!firstRun && k !in newKeys) newKeys += k }
         }
         saveHistory()
+    }
+
+    fun backupDevices() = history.values.map {
+        Backup.Device(Backup.mac(it.mac).orEmpty(), it.ip, it.name.orEmpty(), it.label, it.note, it.kind, it.first, it.last)
+    }
+
+    /** Устройства из резервной копии. Android 10+ не показывает MAC, поэтому там узнаём их по IP. */
+    fun merge(list: List<Backup.Device>): String {
+        val byIp = android.os.Build.VERSION.SDK_INT >= 29
+        var added = 0; var updated = 0; var same = 0; var lost = 0
+        val seen = HashSet<String>()
+        for (d in list) {
+            val key = (if (byIp) d.ip else d.mac.ifEmpty { d.ip }).ifEmpty { null }
+            // Один IP мог принадлежать разным устройствам: в файле первым идёт последнее из них.
+            if (key == null || !seen.add(key)) { lost++; continue }
+            val old = history[key]
+            if (old == null) {
+                history[key] = KnownDevice(key, d.ip.ifEmpty { d.mac }, d.mac.ifEmpty { null }, d.name.ifEmpty { null }, d.first, d.last, d.label, d.note, d.kind)
+                added++
+            } else {
+                val k = old.copy(mac = old.mac ?: d.mac.ifEmpty { null }, label = d.label ?: old.label, note = d.note ?: old.note, kind = d.kind ?: old.kind)
+                if (k == old) same++ else { history[key] = k; updated++ }
+            }
+        }
+        saveHistory()
+        return Backup.summary(added, updated, same, lost)
     }
 
     fun forget(key: String) { history.remove(key); newKeys.remove(key); saveHistory() }

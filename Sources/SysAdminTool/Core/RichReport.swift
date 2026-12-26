@@ -195,7 +195,8 @@ enum ReportHTML {
                         var cls = [String]()
                         if right[safe: i] == true { cls.append("r") }
                         if c.tone != .plain { cls.append(c.tone.rawValue) }
-                        if c.mono { cls.append("m") }
+                        if c.mono { cls.append(c.text.count <= 24 ? "m nb" : "m") }   // короткий адрес не переносим
+                        if c.text.split(whereSeparator: \.isWhitespace).allSatisfy({ $0.count <= 12 }) { cls.append("w") }   // обычные слова не рвём
                         let attr = cls.isEmpty ? "" : " class=\"\(cls.joined(separator: " "))\""
                         let text = esc(c.text).replacingOccurrences(of: "\n", with: "<br>")
                         return "<td\(attr)>\(c.tone == .bad || c.tone == .good || c.tone == .warn ? "<span class=\"pill\">\(text)</span>" : text)</td>"
@@ -374,7 +375,7 @@ enum ReportHTML {
     thead{display:table-header-group}th{background:var(--soft);text-align:left;font-weight:600;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.03em;padding:7px 9px;border-bottom:1px solid var(--line)}
     td{padding:6px 9px;border-bottom:1px solid var(--line);vertical-align:top;word-break:break-word}tr:last-child td{border-bottom:0}
     tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--soft) 55%,transparent)}tr{break-inside:avoid;page-break-inside:avoid}
-    .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px}
+    .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.nb{white-space:nowrap}.w{word-break:normal}.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px}
     td.good .pill,td.warn .pill,td.bad .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-weight:600;font-size:11px}
     td.good .pill{background:#dcfce7}td.warn .pill{background:#fef3c7}td.bad .pill{background:#fee2e2}
     @media screen and (prefers-color-scheme:dark){td.good .pill{background:#14532d}td.warn .pill{background:#713f12}td.bad .pill{background:#7f1d1d}.good,td.good{color:#4ade80}.bad,td.bad{color:#f87171}.warn,td.warn{color:#fbbf24}}

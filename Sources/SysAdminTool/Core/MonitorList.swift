@@ -9,6 +9,10 @@ enum MonitorList {
         var port = 0
         var comment: String?
         var group: String?
+        /// Адрес узла, от которого зависит этот.
+        var parent: String?
+        /// Пауза без срока: есть только в резервной копии.
+        var paused = false
     }
 
     struct Parsed {
@@ -26,10 +30,10 @@ enum MonitorList {
             let special = s.contains { ";,\"\t\n".contains($0) } || s.first == " " || s.last == " " || s.first == "#"
             return special ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
         }
-        var lines = ["Тип;Адрес;Порт;Комментарий;Группа"]
+        var lines = ["Тип;Адрес;Порт;Комментарий;Группа;Зависит от"]
         for r in rows {
             let kind = switch r.kind { case .ping: "Ping"; case .tcp: "TCP"; case .http: "HTTP" }
-            lines.append([kind, q(r.address), r.port > 0 ? "\(r.port)" : "", q(r.comment ?? ""), q(r.group ?? "")].joined(separator: ";"))
+            lines.append([kind, q(r.address), r.port > 0 ? "\(r.port)" : "", q(r.comment ?? ""), q(r.group ?? ""), q(r.parent ?? "")].joined(separator: ";"))
         }
         // BOM нужен Excel, чтобы узнать UTF-8.
         return Data([0xEF, 0xBB, 0xBF]) + Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
@@ -100,13 +104,14 @@ enum MonitorList {
         return out
     }
 
-    private enum Column { case kind, address, port, comment, group }
+    private enum Column { case kind, address, port, comment, group, parent }
     private static let names: [String: Column] = [
         "тип": .kind, "type": .kind, "проверка": .kind,
         "адрес": .address, "address": .address, "host": .address, "ip": .address, "узел": .address,
         "порт": .port, "port": .port,
         "комментарий": .comment, "comment": .comment, "описание": .comment, "имя": .comment, "name": .comment,
         "группа": .group, "group": .group,
+        "зависит от": .parent, "depends on": .parent, "parent": .parent,
     ]
 
     private static func kind(_ s: String) -> MonitorTarget.Kind? {
@@ -130,7 +135,7 @@ enum MonitorList {
         for (line, cells) in table {
             if result.rows.count >= maxRows { result.errors.append("Строка \(line) и далее: больше \(maxRows) узлов не загружается"); break }
             // Без заголовка: «тип, адрес, порт, комментарий, группа» или «адрес, комментарий, группа».
-            let columns = header ?? (kind(cells[0]) != nil ? [.kind, .address, .port, .comment, .group] : [.address, .comment, .group])
+            let columns = header ?? (kind(cells[0]) != nil ? [.kind, .address, .port, .comment, .group, .parent] : [.address, .comment, .group])
             var v: [Column: String] = [:]
             for (c, s) in zip(columns, cells) { if let c, !s.isEmpty, v[c] == nil { v[c] = s } }
             func fail(_ s: String) { result.errors.append("Строка \(line): \(s)") }
@@ -155,17 +160,18 @@ enum MonitorList {
             if let p = MonitorModel.problem(k, address, port) { fail(p); continue }
             if k != .http, let h = Validator.host(address) { address = h }
             result.rows.append(Row(kind: k, address: address, port: port,
-                                   comment: v[.comment].flatMap { MonitorTarget.clean($0) }, group: v[.group].flatMap { MonitorTarget.cleanGroup($0) }))
+                                   comment: v[.comment].flatMap { MonitorTarget.clean($0) }, group: v[.group].flatMap { MonitorTarget.cleanGroup($0) }, parent: v[.parent]))
         }
         return result
     }
 
     /// Итог загрузки для пользователя.
-    static func summary(added: Int, updated: Int, same: Int, errors: [String]) -> String {
+    static func summary(added: Int, updated: Int, same: Int, lost: Int, errors: [String]) -> String {
         if added + updated + same == 0, errors.isEmpty { return "В файле нет узлов." }
         var s = ["Добавлено: \(added)"]
-        if updated > 0 { s.append("Обновлены комментарий или группа: \(updated)") }
+        if updated > 0 { s.append("Обновлены комментарий, группа или зависимость: \(updated)") }
         if same > 0 { s.append("Уже были в списке: \(same)") }
+        if lost > 0 { s.append("Не найден узел из столбца «Зависит от»: \(lost)") }
         if !errors.isEmpty {
             s.append("Пропущено: \(errors.count)")
             s += errors.prefix(5)

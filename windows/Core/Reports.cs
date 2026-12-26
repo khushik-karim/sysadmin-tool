@@ -153,7 +153,7 @@ public static class ReportExport
 
     static string Today => DateTime.Now.ToString("d MMMM yyyy, HH:mm", Ru);
 
-    static string Version =>
+    public static string Version =>
         System.Reflection.Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+')[0] ?? "";
 

@@ -8,7 +8,7 @@ final class ToolRouter: ObservableObject {
     static let shared = ToolRouter()
 
     enum Action: Equatable {
-        case ping, mtr, portscan, wake, monitor, certs
+        case ping, mtr, snmp, portscan, wake, monitor, certs
     }
 
     struct Request: Equatable {
@@ -21,6 +21,8 @@ final class ToolRouter: ObservableObject {
     }
 
     @Published var request: Request?
+    /// Просто открыть инструмент (из строки меню).
+    @Published var show: Tool?
 
     func send(_ action: Action, host: String, mac: String = "", name: String = "", port: Int = 0) {
         request = Request(action: action, host: host, mac: mac, name: name, port: port)
@@ -52,6 +54,7 @@ struct DeviceMenu: View {
         Divider()
         Button("Пинг") { router.send(.ping, host: ip) }
         Button("MTR (трассировка)") { router.send(.mtr, host: ip) }
+        Button("Опросить по SNMP") { router.send(.snmp, host: ip) }
         Button("Сканировать порты") { router.send(.portscan, host: ip) }
         Button("Добавить в мониторинг") { router.send(.monitor, host: ip, name: name) }
         if hasMAC {

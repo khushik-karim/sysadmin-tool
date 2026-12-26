@@ -93,6 +93,7 @@ final class LANModel: ObservableObject {
         }
         self.proxyHidden = proxyHidden
 
+        await NetInfo.loadMacs()
         let ownIPs = Set(NetInfo.interfaces().flatMap { $0.ipv4.map(\.address) })
         let known = Dictionary(uniqueKeysWithValues: hosts.map { ($0.ip, $0) })
         var found: [String: LANHost] = [:]
@@ -188,6 +189,25 @@ final class LANModel: ObservableObject {
         k.kind = kind
         history[mac] = k
         Store.save("lan.history", history)
+    }
+
+    /// Устройства из резервной копии: имя, заметка и тип берутся из файла, если они там есть.
+    func merge(_ list: [Backup.Device]) -> String {
+        var added = 0, updated = 0, same = 0, noMac = 0
+        for d in list {
+            guard Self.validMAC(d.mac) else { noMac += 1; continue }
+            if var k = history[d.mac] {
+                k.label = d.label ?? k.label
+                k.note = d.note ?? k.note
+                k.kind = d.kind ?? k.kind
+                if k == history[d.mac] { same += 1 } else { history[d.mac] = k; updated += 1 }
+            } else {
+                history[d.mac] = KnownDevice(mac: d.mac, ip: d.ip, name: d.name, firstSeen: d.first, lastSeen: d.last, label: d.label, note: d.note, kind: d.kind)
+                added += 1
+            }
+        }
+        Store.save("lan.history", history)
+        return Backup.summary(added, updated, same, noMac: noMac)
     }
 
     static func canEdit(_ mac: String) -> Bool { validMAC(mac) }

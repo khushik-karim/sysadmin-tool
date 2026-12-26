@@ -811,6 +811,7 @@ public sealed class CertsTool : ToolView
     readonly Dictionary<string, Check> _results = new();
     readonly TextBox _new = Ui.Field("домен или домен:порт");
     readonly Button _checkAll;
+    readonly CheckBox _notifyBox;
     readonly StatCard _count = new("Сайтов"), _soon = new("Истекают ≤ 30 дн."), _bad = new("С ошибками"), _last = new("Проверено");
     readonly Table _table = new(["", "Сайт", "Осталось", "Действует до", "Издатель", "TLS", ""],
         ["16", "*", "170", "120", "*", "70", "34"], "Добавьте сайты для проверки");
@@ -824,10 +825,11 @@ public sealed class CertsTool : ToolView
             _targets = [new() { Host = "github.com" }, new() { Host = "wikipedia.org" }, new() { Host = "expired.badssl.com" }];
         _notify = Prefs.Bool("certs.notify");
         _new.OnEnter(Add);
+        _notifyBox = Ui.Check("Уведомлять за 30, 14, 7 и 1 день до окончания", _notify, v => { _notify = v; Prefs.SetBool("certs.notify", v); if (v) NotifyIfNeeded(); });
         _checkAll = Ui.Button("Проверить все", () => _ = CheckAsync(_targets.ToList()), MaterialIconKind.Refresh, accent: true);
         var top = Ui.V(12,
             Ui.Row(8, _new, Ui.Button("Добавить", Add, MaterialIconKind.Plus), _checkAll),
-            Ui.Check("Уведомлять за 30, 14, 7 и 1 день до окончания", _notify, v => { _notify = v; Prefs.SetBool("certs.notify", v); if (v) NotifyIfNeeded(); }),
+            _notifyBox,
             Ui.Columns(8, _count, _soon, _bad, _last));
         top.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(top, Dock.Top);
@@ -857,6 +859,21 @@ public sealed class CertsTool : ToolView
             }
             await Task.Delay(TimeSpan.FromMinutes(10));
         }
+    }
+
+    public bool NotifyOn { get => _notify; set => _notifyBox.IsChecked = value; }
+    public List<Backup.Cert> BackupCerts() => _targets.Select(t => new Backup.Cert(t.Host, t.Port)).ToList();
+
+    /// <summary>Сайты из резервной копии; если список ещё не меняли, примеры из него не нужны.</summary>
+    public string Merge(List<Backup.Cert> list)
+    {
+        if (list.Count > 0 && !Prefs.Bool("certs.saved")) { _targets.Clear(); _results.Clear(); }
+        var added = list.Where(c => !_targets.Any(t => t.Host == c.Host && t.Port == c.Port)).Select(c => new Target { Host = c.Host, Port = c.Port }).ToList();
+        _targets.AddRange(added);
+        Save();
+        Render();
+        _ = CheckAsync(added);
+        return Backup.Summary(added.Count, 0, list.Count - added.Count);
     }
 
     public void AddHost(string h)

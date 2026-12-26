@@ -62,8 +62,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-private val DownColor = Color(0xFF4DA3FF)
-private val UpColor = Color(0xFFBF5AF2)
+internal val DownColor = Color(0xFF4DA3FF)
+internal val UpColor = Color(0xFFBF5AF2)
 
 class SpeedTestState(private val scope: CoroutineScope) {
     enum class Phase(val title: String) { IDLE("Готов к запуску"), LATENCY("Задержка…"), DOWNLOAD("Скачивание…"), UPLOAD("Отдача…"), DONE("Готово") }
@@ -273,7 +273,7 @@ fun SpeedTestScreen(s: SpeedTestState) {
 }
 
 @Composable
-private fun Big(title: String, v: Double?, color: Color, modifier: Modifier) {
+internal fun Big(title: String, v: Double?, color: Color, modifier: Modifier) {
     SectionCard(modifier = modifier) {
         Text(title, color = color, style = MaterialTheme.typography.labelLarge)
         Row(verticalAlignment = Alignment.Bottom) {
@@ -284,7 +284,7 @@ private fun Big(title: String, v: Double?, color: Color, modifier: Modifier) {
 }
 
 @Composable
-private fun SpeedChart(down: List<Double>, up: List<Double>, modifier: Modifier) {
+internal fun SpeedChart(down: List<Double>, up: List<Double>, modifier: Modifier) {
     Canvas(modifier) {
         val peak = maxOf(1.0, (down + up).maxOrNull() ?: 1.0) * 1.1
         val n = maxOf(down.size, up.size, 30)

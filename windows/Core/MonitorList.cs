@@ -10,7 +10,7 @@ namespace SysAdminTool.Core;
 /// </summary>
 public static class MonitorList
 {
-    public sealed record Row(MonitorTool.Kind Kind, string Address, int Port, string? Comment, string? Group);
+    public sealed record Row(MonitorTool.Kind Kind, string Address, int Port, string? Comment, string? Group, string? Parent, bool Paused = false);
 
     public const int MaxRows = 1000;
     public const int MaxBytes = 2_000_000;
@@ -24,11 +24,11 @@ public static class MonitorList
             if (string.IsNullOrEmpty(s)) return "";
             return s.IndexOfAny([';', ',', '"', '\t', '\n']) >= 0 || s[0] is ' ' or '#' || s[^1] == ' ' ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
         }
-        var sb = new StringBuilder("Тип;Адрес;Порт;Комментарий;Группа\r\n");
+        var sb = new StringBuilder("Тип;Адрес;Порт;Комментарий;Группа;Зависит от\r\n");
         foreach (var r in rows)
         {
             var kind = r.Kind switch { MonitorTool.Kind.Ping => "Ping", MonitorTool.Kind.Tcp => "TCP", _ => "HTTP" };
-            sb.Append(string.Join(';', kind, Q(r.Address), r.Port > 0 ? r.Port.ToString(CultureInfo.InvariantCulture) : "", Q(r.Comment), Q(r.Group))).Append("\r\n");
+            sb.Append(string.Join(';', kind, Q(r.Address), r.Port > 0 ? r.Port.ToString(CultureInfo.InvariantCulture) : "", Q(r.Comment), Q(r.Group), Q(r.Parent))).Append("\r\n");
         }
         // BOM нужен Excel, чтобы узнать UTF-8.
         return [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(sb.ToString())];
@@ -105,7 +105,7 @@ public static class MonitorList
         return result;
     }
 
-    enum Column { Kind, Address, Port, Comment, Group }
+    enum Column { Kind, Address, Port, Comment, Group, Parent }
 
     static Column? Name(string s) => s.ToLowerInvariant() switch
     {
@@ -114,6 +114,7 @@ public static class MonitorList
         "порт" or "port" => Column.Port,
         "комментарий" or "comment" or "описание" or "имя" or "name" => Column.Comment,
         "группа" or "group" => Column.Group,
+        "зависит от" or "depends on" or "parent" => Column.Parent,
         _ => null,
     };
 
@@ -143,7 +144,7 @@ public static class MonitorList
             if (rows.Count >= MaxRows) { errors.Add($"Строка {line} и далее: больше {MaxRows} узлов не загружается"); break; }
             // Без заголовка: «тип, адрес, порт, комментарий, группа» или «адрес, комментарий, группа».
             Column?[] columns = header ?? (KindOf(cells[0]) != null
-                ? [Column.Kind, Column.Address, Column.Port, Column.Comment, Column.Group] : [Column.Address, Column.Comment, Column.Group]);
+                ? [Column.Kind, Column.Address, Column.Port, Column.Comment, Column.Group, Column.Parent] : [Column.Address, Column.Comment, Column.Group]);
             var v = new Dictionary<Column, string>();
             foreach (var (col, s) in columns.Zip(cells))
                 if (col is { } known && s.Length > 0) v.TryAdd(known, s);
@@ -165,18 +166,19 @@ public static class MonitorList
             var port = kind == MonitorTool.Kind.Tcp && int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
             if (MonitorTool.Problem(kind, address, port) is { } problem) { Fail(problem); continue; }
             if (kind != MonitorTool.Kind.Http) address = Validator.Host(address)!;
-            rows.Add(new Row(kind, address, port, MonitorTool.Target.Clean(v.GetValueOrDefault(Column.Comment)), MonitorTool.Target.CleanGroup(v.GetValueOrDefault(Column.Group))));
+            rows.Add(new Row(kind, address, port, MonitorTool.Target.Clean(v.GetValueOrDefault(Column.Comment)), MonitorTool.Target.CleanGroup(v.GetValueOrDefault(Column.Group)), v.GetValueOrDefault(Column.Parent)));
         }
         return (rows, errors);
     }
 
     /// <summary>Итог загрузки для пользователя.</summary>
-    public static string Summary(int added, int updated, int same, List<string> errors)
+    public static string Summary(int added, int updated, int same, int lost, List<string> errors)
     {
         if (added + updated + same == 0 && errors.Count == 0) return "В файле нет узлов.";
         var s = new List<string> { $"Добавлено: {added}" };
-        if (updated > 0) s.Add($"Обновлены комментарий или группа: {updated}");
+        if (updated > 0) s.Add($"Обновлены комментарий, группа или зависимость: {updated}");
         if (same > 0) s.Add($"Уже были в списке: {same}");
+        if (lost > 0) s.Add($"Не найден узел из столбца «Зависит от»: {lost}");
         if (errors.Count > 0)
         {
             s.Add($"Пропущено: {errors.Count}");

@@ -10,7 +10,9 @@ import java.nio.charset.CharacterCodingException
  * Читает также простой список адресов (по одному в строке) и файлы, пересохранённые в Excel.
  */
 object MonitorList {
-    data class Row(val kind: MonTarget.Kind, val address: String, val port: Int, val comment: String?, val group: String?)
+    data class Row(val kind: MonTarget.Kind, val address: String, val port: Int, val comment: String?, val group: String?, val parent: String?,
+        /** Пауза без срока: есть только в резервной копии. */
+        val paused: Boolean = false)
     class Parsed(val rows: List<Row>, val errors: List<String>)
 
     const val MAX_ROWS = 1000
@@ -22,10 +24,10 @@ object MonitorList {
             s.any { it in ";,\"\t\n" } || s[0] == ' ' || s[0] == '#' || s.last() == ' ' -> "\"" + s.replace("\"", "\"\"") + "\""
             else -> s
         }
-        val sb = StringBuilder("Тип;Адрес;Порт;Комментарий;Группа\r\n")
+        val sb = StringBuilder("Тип;Адрес;Порт;Комментарий;Группа;Зависит от\r\n")
         rows.forEach { r ->
             sb.append(listOf(r.kind.name.lowercase().let { if (it == "ping") "Ping" else it.uppercase() }, q(r.address),
-                if (r.port > 0) "${r.port}" else "", q(r.comment), q(r.group)).joinToString(";")).append("\r\n")
+                if (r.port > 0) "${r.port}" else "", q(r.comment), q(r.group), q(r.parent)).joinToString(";")).append("\r\n")
         }
         // BOM нужен Excel, чтобы узнать UTF-8.
         return byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + sb.toString().toByteArray()
@@ -85,7 +87,7 @@ object MonitorList {
         return out
     }
 
-    private enum class Column { KIND, ADDRESS, PORT, COMMENT, GROUP }
+    private enum class Column { KIND, ADDRESS, PORT, COMMENT, GROUP, PARENT }
 
     private fun name(s: String) = when (s.lowercase()) {
         "тип", "type", "проверка" -> Column.KIND
@@ -93,6 +95,7 @@ object MonitorList {
         "порт", "port" -> Column.PORT
         "комментарий", "comment", "описание", "имя", "name" -> Column.COMMENT
         "группа", "group" -> Column.GROUP
+        "зависит от", "depends on", "parent" -> Column.PARENT
         else -> null
     }
 
@@ -138,17 +141,18 @@ object MonitorList {
             val problem = MonitorState.problem(k, address, port)
             if (problem != null) { errors += "Строка $line: $problem"; continue }
             if (k != MonTarget.Kind.HTTP) address = Validator.host(address) ?: address
-            rows += Row(k, address, port, v[Column.COMMENT]?.let { MonTarget.clean(it) }, v[Column.GROUP]?.let { MonTarget.cleanGroup(it) })
+            rows += Row(k, address, port, v[Column.COMMENT]?.let { MonTarget.clean(it) }, v[Column.GROUP]?.let { MonTarget.cleanGroup(it) }, v[Column.PARENT])
         }
         return Parsed(rows, errors)
     }
 
     /** Итог загрузки для пользователя. */
-    fun summary(added: Int, updated: Int, same: Int, errors: List<String>): String {
+    fun summary(added: Int, updated: Int, same: Int, lost: Int, errors: List<String>): String {
         if (added + updated + same == 0 && errors.isEmpty()) return "В файле нет узлов."
         val s = mutableListOf("Добавлено: $added")
-        if (updated > 0) s += "Обновлены комментарий или группа: $updated"
+        if (updated > 0) s += "Обновлены комментарий, группа или зависимость: $updated"
         if (same > 0) s += "Уже были в списке: $same"
+        if (lost > 0) s += "Не найден узел из столбца «Зависит от»: $lost"
         if (errors.isNotEmpty()) {
             s += "Пропущено: ${errors.size}"
             s += errors.take(5)

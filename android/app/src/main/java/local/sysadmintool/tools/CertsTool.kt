@@ -210,6 +210,15 @@ class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
         scope.launch { check(listOf(t)) }
     }
 
+    /** Сайты из резервной копии; если список ещё не меняли, примеры из него не нужны. */
+    fun merge(list: List<CertTarget>): String {
+        if (list.isNotEmpty() && prefs.string("certs.targets") == null) { targets.clear(); results.clear() }
+        val new = list.filter { it !in targets }
+        targets += new; save()
+        if (new.isNotEmpty()) scope.launch { check(new) }
+        return local.sysadmintool.core.Backup.summary(new.size, 0, list.size - new.size)
+    }
+
     fun remove(t: CertTarget) { targets.remove(t); results.remove(t.id); save() }
 
     fun checkAll() { scope.launch { check(targets.toList()) } }
