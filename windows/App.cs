@@ -190,6 +190,7 @@ public sealed class MainWindow : Window
 
     readonly Dictionary<string, ToolView> _views = new();
     readonly Dictionary<string, Border> _items = new();
+    readonly Dictionary<string, Control> _heads = new();
     readonly ContentControl _content = new();
     readonly MaterialIcon _headerIcon = new() { Width = 24, Height = 24, Foreground = Brushes.White };
     readonly TextBlock _headerTitle = Ui.Text("", 22, Ui.Primary, FontWeight.Bold);
@@ -219,6 +220,7 @@ public sealed class MainWindow : Window
             var head = Ui.Text(section, 12, Ui.Secondary, FontWeight.SemiBold);
             head.Margin = new Thickness(10, 14, 0, 4);
             list.Children.Add(head);
+            _heads[section] = head;
             foreach (var t in ToolList.All.Where(t => t.Section == section))
             {
                 var item = new Border
@@ -238,13 +240,28 @@ public sealed class MainWindow : Window
             }
         }
         _sidebarScroll = new ScrollViewer { Content = list, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var settings = new Button
+        {
+            Content = Ui.H(10, Ui.Icon(MaterialIconKind.CogOutline, 18, Ui.Accent), Ui.Text("Настройки", 14, Ui.Primary)),
+            Background = Brushes.Transparent,
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(10, 7),
+            Margin = new Thickness(10, 8),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        settings.Click += (_, _) => ToolSettings.Show(this, UpdateSidebar, LeaveHidden);
+        ToolTip.SetTip(settings, "Какие инструменты показывать в меню");
+        var foot = new Border { BorderBrush = Ui.CardBorder, BorderThickness = new Thickness(0, 1, 0, 0), Child = settings };
+        DockPanel.SetDock(foot, Dock.Bottom);
+        var side = new DockPanel { Children = { foot, _sidebarScroll } };
         var sidebar = new Border
         {
             Width = 250,
             Background = new SolidColorBrush(Color.Parse("#1B2026")),
             BorderBrush = Ui.CardBorder,
             BorderThickness = new Thickness(0, 0, 1, 0),
-            Child = _sidebarScroll,
+            Child = side,
         };
 
         // Заголовок страницы: значок, название, описание, «Экспорт»
@@ -276,7 +293,7 @@ public sealed class MainWindow : Window
         ToolRouter.Requested += r => Ui.Post(() => Handle(r));
 
         var last = Prefs.String("lastTool");
-        _current = ToolList.All.FirstOrDefault(t => t.Id == last) ?? ToolList.All[0];
+        _current = ToolList.All.FirstOrDefault(t => t.Id == last && ToolSettings.IsVisible(t)) ?? ToolSettings.First;
         Select(_current, force: true);
 
         Opened += (_, _) =>
@@ -348,6 +365,7 @@ public sealed class MainWindow : Window
         if (_items.TryGetValue(_current.Id, out var old)) old.Background = Brushes.Transparent;
         _current = t;
         _items[t.Id].Background = Ui.AccentDark;
+        UpdateSidebar();
         _headerIcon.Kind = t.Icon;
         _headerTitle.Text = t.Title;
         _headerSub.Text = t.Subtitle;
@@ -358,6 +376,15 @@ public sealed class MainWindow : Window
         view.Shown();
         Prefs.SetString("lastTool", t.Id);
     }
+
+    /// <summary>Скрытый инструмент, открытый из меню устройства, виден в списке, пока выбран.</summary>
+    void UpdateSidebar()
+    {
+        foreach (var t in ToolList.All) _items[t.Id].IsVisible = ToolSettings.IsVisible(t) || t == _current;
+        foreach (var (section, head) in _heads) head.IsVisible = ToolList.All.Any(t => t.Section == section && _items[t.Id].IsVisible);
+    }
+
+    void LeaveHidden() { if (!ToolSettings.IsVisible(_current)) Select(ToolSettings.First); }
 
     public void SelectTool<T>() where T : ToolView => Select(ToolList.All.First(t => ProbeType(t) == typeof(T)));
 

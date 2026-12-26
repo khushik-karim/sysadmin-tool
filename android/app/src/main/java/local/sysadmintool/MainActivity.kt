@@ -97,6 +97,10 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
+import local.sysadmintool.tools.ToolSettingsDialog
+import local.sysadmintool.tools.ToolVisibility
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.HorizontalDivider
 import local.sysadmintool.tools.InterferenceScreen
 import local.sysadmintool.tools.InterferenceState
 import local.sysadmintool.tools.DiscoveryScreen
@@ -269,7 +273,11 @@ fun App(vm: AppViewModel = viewModel()) {
     val prefs = remember { local.sysadmintool.core.Prefs(ctx) }
     // Как на macOS: открывается последний инструмент, список инструментов — в боковой панели.
     val saved = remember { prefs.string("lastTool")?.takeIf { n -> Tool.entries.any { it.name == n } } }
-    var current by rememberSaveable { mutableStateOf(saved ?: Tool.OVERVIEW.name) }
+    val visibility = remember { ToolVisibility(prefs) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var current by rememberSaveable {
+        mutableStateOf(saved?.takeIf { visibility.isVisible(Tool.valueOf(it)) } ?: visibility.first.name)
+    }
     val tool = Tool.valueOf(current)
     LaunchedEffect(current) { prefs.setString("lastTool", current) }
 
@@ -310,6 +318,11 @@ fun App(vm: AppViewModel = viewModel()) {
         }
     }
 
+    if (showSettings) ToolSettingsDialog(visibility) {
+        showSettings = false
+        if (!visibility.isVisible(tool)) current = visibility.first.name
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth
         if (width >= 600.dp) {
@@ -319,7 +332,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     Modifier.width(if (width >= 840.dp) 280.dp else 240.dp),
                     drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    Sidebar(tool) { current = it.name }
+                    Sidebar(tool, visibility, { showSettings = true }) { current = it.name }
                 }
                 ToolPane(
                     vm, tool, wide = true,
@@ -341,7 +354,7 @@ fun App(vm: AppViewModel = viewModel()) {
                         Modifier.width(300.dp),
                         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
-                        Sidebar(tool) { current = it.name; scope.launch { drawer.close() } }
+                        Sidebar(tool, visibility, { showSettings = true }) { current = it.name; scope.launch { drawer.close() } }
                     }
                 },
             ) {
@@ -426,8 +439,9 @@ private fun ToolPane(
 
 /** Боковая панель, как в macOS: инструменты по разделам, выбранный подсвечен. */
 @Composable
-private fun Sidebar(selected: Tool, open: (Tool) -> Unit) {
-    val sections = Tool.entries.groupBy { it.section }
+private fun Sidebar(selected: Tool, visibility: ToolVisibility, settings: () -> Unit, open: (Tool) -> Unit) {
+    // Скрытый инструмент, открытый из меню устройства, виден в списке, пока выбран.
+    val sections = Tool.entries.filter { visibility.isVisible(it) || it == selected }.groupBy { it.section }
     val listState = rememberLazyListState()
     LaunchedEffect(Unit) {
         // выбранный инструмент сразу виден, даже если он внизу списка
@@ -440,39 +454,54 @@ private fun Sidebar(selected: Tool, open: (Tool) -> Unit) {
         }
         if (idx > 8) listState.scrollToItem(idx - 4)
     }
-    LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        item {
-            Text(
-                "SysAdmin Tool", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-            )
-        }
-        sections.forEach { (section, tools) ->
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
             item {
                 Text(
-                    section, style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp),
+                    "SysAdmin Tool", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
                 )
             }
-            items(tools, key = { it.name }) { t ->
-                NavigationDrawerItem(
-                    label = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    icon = { Icon(t.icon, null, Modifier.size(22.dp)) },
-                    selected = t == selected,
-                    onClick = { open(t) },
-                    modifier = Modifier.height(46.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = NavigationDrawerItemDefaults.colors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedIconColor = Color.White,
-                        selectedTextColor = Color.White,
-                        unselectedIconColor = MaterialTheme.colorScheme.primary,
-                        unselectedContainerColor = Color.Transparent,
-                    ),
-                )
+            sections.forEach { (section, tools) ->
+                item {
+                    Text(
+                        section, style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp),
+                    )
+                }
+                items(tools, key = { it.name }) { t ->
+                    NavigationDrawerItem(
+                        label = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        icon = { Icon(t.icon, null, Modifier.size(22.dp)) },
+                        selected = t == selected,
+                        onClick = { open(t) },
+                        modifier = Modifier.height(46.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = Color.White,
+                            selectedTextColor = Color.White,
+                            unselectedIconColor = MaterialTheme.colorScheme.primary,
+                            unselectedContainerColor = Color.Transparent,
+                        ),
+                    )
+                }
             }
         }
+        HorizontalDivider()
+        NavigationDrawerItem(
+            label = { Text("Настройки") },
+            icon = { Icon(Icons.Filled.Settings, null, Modifier.size(22.dp)) },
+            selected = false,
+            onClick = settings,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).height(46.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = NavigationDrawerItemDefaults.colors(
+                unselectedIconColor = MaterialTheme.colorScheme.primary,
+                unselectedContainerColor = Color.Transparent,
+            ),
+        )
     }
 }
 

@@ -13,6 +13,13 @@ struct SysAdminToolApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) {
+                Button("Настройки…") {
+                    if Background.mainWindows.isEmpty { StatusBar.shared.openApp() }
+                    ToolVisibility.shared.showSettings = true
+                }
+                .keyboardShortcut(",")
+            }
             ReportCommands()
         }
     }
@@ -142,6 +149,7 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("lastTool") private var lastTool = Tool.overview.rawValue
     @State private var selection: Tool?
+    @ObservedObject private var tools = ToolVisibility.shared
 
     // Модели живут на уровне окна, чтобы процессы (ping и т.п.)
     // не прерывались при переключении инструментов.
@@ -179,24 +187,46 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $selection) {
                 ForEach(Tool.sections, id: \.self) { section in
-                    Section(section) {
-                        ForEach(Tool.allCases.filter { $0.section == section }) { tool in
-                            Label(tool.title, systemImage: tool.icon).tag(tool)
+                    // Скрытый инструмент, открытый из меню устройства, виден в списке, пока выбран.
+                    let list = Tool.allCases.filter { $0.section == section && (tools.isVisible($0) || $0 == selection) }
+                    if !list.isEmpty {
+                        Section(section) {
+                            ForEach(list) { tool in
+                                Label(tool.title, systemImage: tool.icon).tag(tool)
+                            }
                         }
                     }
                 }
             }
             .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    Button { tools.showSettings = true } label: {
+                        Label { Text("Настройки") } icon: { Image(systemName: "gearshape").foregroundStyle(Color.accentColor) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .help("Какие инструменты показывать в меню")
+                }
+                .background(.bar)
+            }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
             detail(for: selection ?? .overview)
                 .navigationTitle((selection ?? .overview).title)
         }
         .onAppear {
-            selection = Tool(rawValue: lastTool) ?? .overview
+            selection = Tool(rawValue: lastTool).flatMap { tools.isVisible($0) ? $0 : nil } ?? tools.first
             NSApp.setActivationPolicy(.regular)
             StatusBar.shared.openWindow = { openWindow(id: Background.windowID) }
         }
+        .sheet(isPresented: $tools.showSettings, onDismiss: {
+            if selection.map({ !tools.isVisible($0) }) ?? true { selection = tools.first }
+        }) { ToolSettingsSheet() }
         // Без окна остаётся только значок в строке меню.
         .onDisappear { if Background.enabled { NSApp.setActivationPolicy(.accessory) } }
         .onChange(of: selection) { if let s = selection { lastTool = s.rawValue } }
