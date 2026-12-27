@@ -27,6 +27,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import local.sysadmintool.Tool
 import local.sysadmintool.core.Prefs
+import local.sysadmintool.core.Updates
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 /** Какие инструменты скрыты из бокового меню. Хранятся именно скрытые: новые инструменты после обновления видны сразу. */
 class ToolVisibility(private val prefs: Prefs) {
@@ -51,12 +56,24 @@ class ToolVisibility(private val prefs: Prefs) {
 
 /** Настройки программы: галочки инструментов по разделам. */
 @Composable
-fun ToolSettingsDialog(v: ToolVisibility, close: () -> Unit) {
+fun ToolSettingsDialog(v: ToolVisibility, updates: Updates, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = close,
         title = { Text("Настройки") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Версия ${updates.version}")
+                    if (updates.available != null) TextButton({ updates.open() }) { Text("Открыть страницу") }
+                    else TextButton({ scope.launch { updates.check() } }, enabled = !updates.checking) { Text("Проверить") }
+                }
+                if (updates.status.isNotEmpty()) Text(updates.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Раз в сутки проверять обновления", Modifier.weight(1f))
+                    Switch(updates.auto, { updates.changeAuto(it) })
+                }
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
                 Text(
                     "Отметьте инструменты, которые нужны в меню. Скрытые не выключаются: мониторинг и проверка сертификатов продолжают работать.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

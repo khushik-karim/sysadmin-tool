@@ -21,6 +21,7 @@ public sealed class LanSpeedTool : ToolView
     readonly TextBlock _status = Ui.Text("", 13, Ui.Secondary, wrap: true, select: true);
     readonly TextBlock _receiveText = Ui.Text("", 13, Ui.Secondary, wrap: true, select: true);
     readonly CheckBox _receive;
+    readonly LanAgentsCard _agents;
     readonly WrapPanel _peers = new() { IsVisible = false };
     readonly TextBlock _downValue = Ui.Text("—", 40, Ui.Primary, FontWeight.Bold), _upValue = Ui.Text("—", 40, Ui.Primary, FontWeight.Bold);
     readonly StatCard _ping = new("Задержка", icon: MaterialIconKind.TimerOutline), _jitter = new("Джиттер", icon: MaterialIconKind.Waveform),
@@ -33,6 +34,7 @@ public sealed class LanSpeedTool : ToolView
     LanSpeedServer? _server;
     LanResult? _r;
     string _target = "";
+    List<LanPeer> _found = [];
 
     public LanSpeedTool()
     {
@@ -53,7 +55,7 @@ public sealed class LanSpeedTool : ToolView
             Ui.H(6, Ui.Icon(icon, 18, color), Ui.Text(title, 16, color, FontWeight.SemiBold), Ui.Text(note, 12, Ui.Secondary)), Ui.H(8, value, Ui.Text("Мбит/с", 15, Ui.Secondary))), 14);
         var legend = Ui.H(16, Ui.Text("● приём", 12, DownColor), Ui.Text("● передача", 12, UpColor));
         _status.IsVisible = false;
-        Content = Ui.Scroll(Ui.V(12, Ui.Card(null, recv),
+        Content = Ui.Scroll(Ui.V(12, Ui.Card(null, recv), _agents = new LanAgentsCard(Draft),
             Ui.Row(8, _host, _code, _find, Ui.Combo(Seconds.Select(s => $"{s} с"), 1, i => _seconds = Seconds[i], 85), _run), _status, _peers,
             Ui.Columns(12, Big("Приём", "оттуда сюда", MaterialIconKind.ArrowDownCircle, DownColor, _downValue), Big("Передача", "отсюда туда", MaterialIconKind.ArrowUpCircle, UpColor, _upValue)),
             Ui.Columns(8, _ping, _jitter, _loaded, _used), _notes,
@@ -75,7 +77,7 @@ public sealed class LanSpeedTool : ToolView
         Status("Ищу устройства с включённым приёмом…");
         List<LanPeer> found;
         try { found = await Task.Run(() => LanSpeed.Discover()); } catch (Exception e) { found = []; Status(e.Message, true); }
-        _find.IsEnabled = _cts == null;
+        _find.IsEnabled = _cts == null; _found = found;
         _peers.Children.Clear();
         foreach (var p in found.Take(8))
         {
@@ -89,22 +91,30 @@ public sealed class LanSpeedTool : ToolView
         if (found.Count == 1) Choose(found[0]);
     }
 
-    void Choose(LanPeer p) => _host.Text = p.Port == LanSpeed.Port ? p.Ip : $"{p.Ip}:{p.Port}";
-
-    static (string Host, int Port)? Split(string? s)
+    void Choose(LanPeer p) 
     {
-        var p = (s ?? "").Trim().Split(':');
-        if (p.Length > 2 || Validator.Host(p[0]) is not { } h) return null;
-        return p.Length == 1 ? (h, LanSpeed.Port) : int.TryParse(p[1], out var n) && n is > 0 and <= 65535 ? (h, n) : null;
+        _host.Text = p.Port == LanSpeed.Port ? p.Ip : $"{p.Ip}:{p.Port}";
+        if (LanAgents.Find(_host.Text) is { } a) _code.Text = a.Code;
     }
+
+    /// <summary>Новый агент: берём то, что уже введено для замера.</summary>
+    (string, string, string) Draft()
+    {
+        var host = (_host.Text ?? "").Trim(); var code = _code.Text ?? "";
+        if (host.Length == 0 || LanAgents.Find(host) != null) return ("", "", code);
+        return (_target == host ? _r?.Name ?? "" : _found.FirstOrDefault(p => p.Ip == host || $"{p.Ip}:{p.Port}" == host)?.Name ?? "", host, code);
+    }
+
+    public override void Shown() => _ = LanAgents.CheckLinks();
 
     async void Start()
     {
         if (_cts != null) return;
-        if (Split(_host.Text) is not { } a) { Status("Найдите устройство или введите его адрес", true); return; }
+        if (LanAgents.Busy) { Status("Идёт замер агентов, подождите", true); return; }
+        if (LanAgents.Split(_host.Text) is not { } a) { Status("Найдите устройство или введите его адрес", true); return; }
         var cts = _cts = new CancellationTokenSource(); var ms = _seconds * 1000; var code = _code.Text ?? "";
         _target = _host.Text!.Trim(); Prefs.SetString("lanspeed.host", _target);
-        _r = new LanResult(); _run.SetRunning(true); _find.IsEnabled = false; Render();
+        LanAgents.Manual = true; _agents.Render(); _r = new LanResult(); _run.SetRunning(true); _find.IsEnabled = false; Render();
         Status($"Подключаюсь к {_target}…");
         try
         {
@@ -118,7 +128,7 @@ public sealed class LanSpeedTool : ToolView
         }
         catch (OperationCanceledException) { Status("Остановлено"); }
         catch (Exception e) { Status(e.Message, true); }
-        _cts = null; _run.SetRunning(false); _find.IsEnabled = true;
+        LanAgents.Manual = false; _agents.Render(); _cts = null; _run.SetRunning(false); _find.IsEnabled = true;
         Render();
     }
 
@@ -150,7 +160,7 @@ public sealed class LanSpeedTool : ToolView
         else _receiveText.Text = _own.Length == 0 ? "Жду. Адрес в локальной сети не найден" : $"Жду. Адрес этого устройства: {_own}" + (st.Tests > 0 ? $" · замеров: {st.Tests}" : "");
     }
 
-    static string Speed(double? v) => v is { } x ? (x >= 100 ? x.F(0) : x.F(1)) : "—";
+    static string Speed(double? v) => LanAgents.Speed(v);
 
     void Render()
     {
@@ -171,7 +181,12 @@ public sealed class LanSpeedTool : ToolView
 
     public override RichReport? Rich()
     {
-        if (_r is not { Down: not null } x) return null;
+        if (_r is not { Down: not null } x)
+        {
+            if (LanAgents.List.Count == 0) return null;
+            var only = new RichReport("Скорость до агентов"); Agents(only);
+            return only;
+        }
         var r = new RichReport($"Этот компьютер ↔ {x.Title}, {_target}");
         r.Metrics(new RMetric("Приём", $"{Speed(x.Down)} Мбит/с", RTone.Accent, "оттуда сюда"), new RMetric("Передача", $"{Speed(x.Up)} Мбит/с", RTone.Accent, "отсюда туда"),
             new RMetric("Задержка", R.Ms(x.Ping), R.Latency(x.Ping), $"джиттер {R.Ms(x.Jitter)}"), new RMetric("Под нагрузкой", R.Ms(x.Loaded), R.Latency(x.Loaded)),
@@ -182,6 +197,15 @@ public sealed class LanSpeedTool : ToolView
             r.Chart(new RChart("Скорость во время замера", "Мбит/с", [
                 new RSeries("Приём", x.DownSeries.Concat(Enumerable.Repeat<double?>(null, n - x.DownSeries.Count)).ToList(), RTone.Accent),
                 new RSeries("Передача", x.UpSeries.Concat(Enumerable.Repeat<double?>(null, n - x.UpSeries.Count)).ToList(), RTone.Good)]));
+        if (LanAgents.List.Count > 0) { r.Heading("Агенты"); Agents(r); }
         return r;
     }
+
+    static void Agents(RichReport r) => r.Table(["Компьютер", "Адрес", ">Приём, Мбит/с", ">Передача, Мбит/с", ">Обычно", "Последний замер"], LanAgents.List.Select(a =>
+    {
+        var p = LanAgents.Last(a); var tone = p?.Low == true ? RTone.Warn : RTone.Plain;
+        return new[] { R.C(a.Title), R.C(a.Host, mono: true), R.C(Speed(p?.Down), tone), R.C(Speed(p?.Up), tone),
+            R.C(LanAgents.Usual(LanAgents.Points(a), a.BaseFrom) is { } b ? $"{Speed(b.Down)} / {Speed(b.Up)}" : "—"),
+            p == null ? R.C("нет", RTone.Muted) : p.Error != null ? R.C(p.Error, RTone.Bad) : R.C(p.Date.ToString("dd.MM.yyyy HH:mm") + (p.Low ? ", ниже обычной" : ""), tone) };
+    }));
 }

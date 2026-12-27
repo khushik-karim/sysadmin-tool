@@ -58,6 +58,9 @@ public static class Telegram
     public static void Up(MonitorTool.Outage o, string? group) =>
         Send(Head("🟢 Снова доступен", o, group) + $"\nНе работал: {o.DurationText} ({Time(o.Start)} – {Time(o.End ?? DateTime.Now)})");
 
+    /// <summary>Готовый текст: скорость LAN до агента упала или восстановилась.</summary>
+    public static void Note(string text) => Send(text);
+
     static string Head(string title, MonitorTool.Outage o, string? group) =>
         $"{title}: {o.Label}" + (o.Comment is { } c ? $"\nКомментарий: {c}" : "") + (group is { } g ? $"\nГруппа: {g}" : "");
 

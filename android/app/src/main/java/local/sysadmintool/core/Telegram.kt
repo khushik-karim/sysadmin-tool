@@ -59,6 +59,9 @@ class Telegram(ctx: Context, private val scope: CoroutineScope, private val quie
     fun up(o: MonOutage, group: String?) =
         send(head("🟢 Снова доступен", o, group) + "\nНе работал: ${o.durationText} (${time(o.start)} – ${time(o.end ?: System.currentTimeMillis())})")
 
+    /** Готовый текст: скорость LAN до агента упала или восстановилась. */
+    fun note(text: String) = send(text)
+
     private fun head(title: String, o: MonOutage, group: String?) =
         "$title: ${o.label}" + (o.comment?.let { "\nКомментарий: $it" } ?: "") + (group?.let { "\nГруппа: $it" } ?: "")
 

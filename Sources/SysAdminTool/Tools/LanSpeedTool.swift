@@ -32,7 +32,10 @@ final class LanSpeedModel: ObservableObject {
         }
     }
 
-    func choose(_ p: LanSpeed.Peer) { host = p.port == LanSpeed.port ? p.ip : p.id }
+    func choose(_ p: LanSpeed.Peer) {
+        host = p.port == LanSpeed.port ? p.ip : p.id
+        if let a = LanAgents.shared.find(host: host) { code = a.code }
+    }
 
     static func split(_ s: String) -> (String, Int)? {
         let p = s.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
@@ -44,11 +47,12 @@ final class LanSpeedModel: ObservableObject {
 
     func start() {
         guard !running else { return }
+        if LanAgents.shared.busy { failed = true; status = "Идёт замер агентов, подождите"; return }
         guard let (h, port) = Self.split(host) else { failed = true; status = "Найдите устройство или введите его адрес"; return }
         UserDefaults.standard.set(host, forKey: "lanspeed.host")
         target = host.trimmingCharacters(in: .whitespaces)
         let c = LanSpeedClient(code: code), ms = seconds * 1000
-        client = c; running = true; failed = false; result = LanSpeed.Result(); status = "Подключаюсь к \(target)…"
+        LanAgents.shared.manual = true; client = c; running = true; failed = false; result = LanSpeed.Result(); status = "Подключаюсь к \(target)…"
         Task {
             do {
                 let r: LanSpeed.Result = try await withCheckedThrowingContinuation { k in
@@ -59,7 +63,7 @@ final class LanSpeedModel: ObservableObject {
                 result = r; status = "Готово: \(Self.title(r))"
             } catch is CancellationError { status = "Остановлено"
             } catch { failed = true; status = error.localizedDescription }
-            client = nil; running = false
+            client = nil; running = false; LanAgents.shared.manual = false
         }
     }
 
@@ -97,7 +101,11 @@ final class LanSpeedModel: ObservableObject {
     }
 
     var report: Report {
-        guard let x = result, x.down != nil else { return Report() }
+        guard let x = result, x.down != nil else {
+            var r = Report("Скорость до агентов")
+            if !LanAgents.shared.agents.isEmpty { Self.agents(&r) }
+            return r
+        }
         var r = Report("Этот компьютер ↔ \(Self.title(x)), \(target)")
         r.metrics([
             RMetric("Приём", "\(SpeedTestModel.fmtSpeed(x.down)) Мбит/с", .accent, note: "оттуда сюда"),
@@ -113,7 +121,17 @@ final class LanSpeedModel: ObservableObject {
                            series: [RSeries(name: "Приём", values: x.downSeries.map { $0 } + Array(repeating: nil, count: n - x.downSeries.count), tone: .accent),
                                     RSeries(name: "Передача", values: x.upSeries.map { $0 } + Array(repeating: nil, count: n - x.upSeries.count), tone: .good)]))
         }
+        if !LanAgents.shared.agents.isEmpty { r.heading("Агенты"); Self.agents(&r) }
         return r
+    }
+
+    private static func agents(_ r: inout Report) {
+        let s = LanAgents.shared, f = SpeedTestModel.fmtSpeed
+        r.table(["Компьютер", "Адрес", ">Приём, Мбит/с", ">Передача, Мбит/с", ">Обычно", "Последний замер"], s.agents.map { a in
+            let p = s.last(a), b = LanAgents.usual(s.history[a.id] ?? [], from: a.baseFrom), tone: RTone = p?.low == true ? .warn : .plain
+            return [RCell(a.title), RCell(a.host, mono: true), RCell(f(p?.down), tone), RCell(f(p?.up), tone), RCell(b.map { "\(f($0.down)) / \(f($0.up))" } ?? "—"),
+                    p.map { x in x.error.map { RCell($0, .bad) } ?? RCell(x.date.formatted(date: .numeric, time: .shortened) + (x.low ? ", ниже обычной" : ""), tone) } ?? RCell("нет", .muted)]
+        })
     }
 }
 
@@ -138,6 +156,7 @@ struct LanSpeedView: View {
                 Text(model.receiveError ?? model.receiveText).foregroundStyle(model.receiveError == nil ? Color.secondary : .red).textSelection(.enabled)
             }
         }
+        LanAgentsCard(model: model)
         HStack {
             TextField("Адрес второго устройства", text: $model.host)
                 .textFieldStyle(.roundedBorder).font(.body.monospaced()).onSubmit(model.start)

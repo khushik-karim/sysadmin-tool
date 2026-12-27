@@ -51,6 +51,7 @@ class MonitorService : Service() {
         // Без этого при погашенном экране процессор засыпает и проверки идут с большими перерывами.
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sysadmintool:monitor").apply { acquire() }
         m.resumeIfNeeded()
+        LanAgents.get(this).start()
         // Об изменениях состояния обычно сообщает экран на Compose. После перезагрузки экрана нет, поэтому рассылаем сами.
         val writes = Channel<Unit>(Channel.CONFLATED)
         observer = Snapshot.registerGlobalWriteObserver { writes.trySend(Unit) }

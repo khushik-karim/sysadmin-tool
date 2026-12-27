@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MonitorModel.shared.resumeIfNeeded()
         Telegram.shared.resume()
         Task { await CertsModel.shared.autoCheckLoop() }
+        Task { await LanAgents.shared.loop() }
+        Task { await Updates.shared.loop() }
         StatusBar.shared.refresh()
         if Background.enabled, Background.startedHidden {
             DispatchQueue.main.async {
@@ -157,6 +159,7 @@ struct ContentView: View {
     @StateObject private var wifi = WiFiModel()
     @StateObject private var heatmap = HeatmapModel()
     @StateObject private var interference = InterferenceModel()
+    @ObservedObject private var updates = Updates.shared
     @StateObject private var lan = LANModel()
     @StateObject private var ping = PingModel()
     @StateObject private var trace = TracerouteModel()
@@ -202,6 +205,17 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     Divider()
+                    if let v = updates.available {
+                        Button { updates.open() } label: {
+                            Label { Text("Доступна версия \(v)") } icon: { Image(systemName: "arrow.down.circle.fill").foregroundStyle(.green) }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 10)
+                        .help("Открыть страницу выпуска на GitHub")
+                    }
                     Button { tools.showSettings = true } label: {
                         Label { Text("Настройки") } icon: { Image(systemName: "gearshape").foregroundStyle(Color.accentColor) }
                             .frame(maxWidth: .infinity, alignment: .leading)

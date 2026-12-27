@@ -28,6 +28,7 @@ final class ToolVisibility: ObservableObject {
 /// Настройки программы: галочки инструментов по разделам.
 struct ToolSettingsSheet: View {
     @ObservedObject private var tools = ToolVisibility.shared
+    @ObservedObject private var updates = Updates.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -44,6 +45,16 @@ struct ToolSettingsSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            Divider()
+            HStack(spacing: 10) {
+                Text("Версия \(Updates.version)")
+                Toggle("Раз в сутки проверять обновления", isOn: $updates.auto).fixedSize()
+                Spacer()
+                if updates.available != nil { Button("Открыть страницу") { updates.open() } } else {
+                    Button("Проверить") { Task { await updates.check() } }.disabled(updates.checking)
+                }
+            }
+            if !updates.status.isEmpty { Text(updates.status).foregroundStyle(.secondary) }
             HStack {
                 Button("Показать все") { tools.showAll() }.disabled(tools.visible.count == Tool.allCases.count)
                 Text("В меню \(tools.visible.count) из \(Tool.allCases.count)").foregroundStyle(.secondary)
@@ -52,7 +63,7 @@ struct ToolSettingsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 560)
+        .frame(width: 620)
     }
 
     private func section(_ name: String) -> some View {

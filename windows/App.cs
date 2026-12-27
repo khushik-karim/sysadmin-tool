@@ -250,9 +250,21 @@ public sealed class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
         };
+        var updateText = Ui.Text("", 14, Ui.Primary);
+        var update = new Button
+        {
+            Content = Ui.H(10, Ui.Icon(MaterialIconKind.ArrowDownCircle, 18, Ui.Green), updateText),
+            Background = Brushes.Transparent, CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 7), Margin = new Thickness(10, 8, 10, -4),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        update.Click += (_, _) => Updates.Open();
+        ToolTip.SetTip(update, "Открыть страницу выпуска на GitHub");
+        void ShowUpdate() { update.IsVisible = Updates.Available != null; updateText.Text = $"Доступна версия {Updates.Available}"; }
+        Updates.Changed += ShowUpdate;
+        ShowUpdate();
         settings.Click += (_, _) => ToolSettings.Show(this, UpdateSidebar, LeaveHidden);
         ToolTip.SetTip(settings, "Какие инструменты показывать в меню");
-        var foot = new Border { BorderBrush = Ui.CardBorder, BorderThickness = new Thickness(0, 1, 0, 0), Child = settings };
+        var foot = new Border { BorderBrush = Ui.CardBorder, BorderThickness = new Thickness(0, 1, 0, 0), Child = Ui.V(0, update, settings) };
         DockPanel.SetDock(foot, Dock.Bottom);
         var side = new DockPanel { Children = { foot, _sidebarScroll } };
         var sidebar = new Border
@@ -318,6 +330,8 @@ public sealed class MainWindow : Window
         Get<MonitorTool>().ResumeIfNeeded();
         Telegram.Resume();
         Get<CertsTool>().StartAutoCheck();
+        LanAgents.Start();
+        Updates.Start();
     }
 
     public void Reveal()

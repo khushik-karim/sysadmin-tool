@@ -315,10 +315,20 @@ class LanSpeedClient(ctx: Context, code: String = "") {
         if (s.getInputStream().read() < 0) null else LanSpeed.now() - t
     } catch (_: IOException) { null }
 
-    /** Весь замер; вызывать не из главного потока. */
-    fun run(host: String, port: Int, ms: Int, update: (LanResult) -> Unit): LanResult {
+    private fun resolve(host: String, port: Int) {
         val ip = try { InetAddress.getAllByName(host).firstOrNull { it is Inet4Address } } catch (_: IOException) { null } ?: throw LanSpeedException("Не удалось найти адрес «$host»")
         addr = InetSocketAddress(ip, port)
+    }
+
+    /** Отвечает ли устройство и подходит ли код, без самого замера. */
+    fun probe(host: String, port: Int) {
+        resolve(host, port)
+        try { hello(connect(), "PING", 0) } finally { closeAll() }
+    }
+
+    /** Весь замер; вызывать не из главного потока. */
+    fun run(host: String, port: Int, ms: Int, update: (LanResult) -> Unit): LanResult {
+        resolve(host, port)
         val load = Collections.synchronizedList(ArrayList<Double>())
         fun loaded() = LanSpeed.median(synchronized(load) { load.toList() })
         @Suppress("JoinDeclarationAndAssignment") var probing: Thread? = null

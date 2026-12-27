@@ -78,19 +78,31 @@ public static class ToolSettings
         left.VerticalAlignment = right.VerticalAlignment = VerticalAlignment.Top;
         var w = new Window
         {
-            Title = "Настройки", Width = 600, SizeToContent = SizeToContent.Height, CanResize = false,
+            Title = "Настройки", Width = 640, SizeToContent = SizeToContent.Height, CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = new SolidColorBrush(Color.Parse("#15191E")),
         };
         all = Ui.Button("Показать все", () => { Set(true, ToolList.All); Refresh(); });
         count.VerticalAlignment = VerticalAlignment.Center;
+        var status = Ui.Text("", 13, Ui.Secondary);
+        var check = Ui.Button("Проверить", () => { if (Updates.Available != null) Updates.Open(); else _ = Updates.Check(); });
+        void ShowUpdate()
+        {
+            status.Text = Updates.Status; check.IsEnabled = !Updates.Checking;
+            check.Content = Updates.Available != null ? "Открыть страницу" : "Проверить";
+        }
+        Updates.Changed += ShowUpdate;
+        ShowUpdate();
+        var version = Ui.Text($"Версия {Updates.Version}"); version.VerticalAlignment = status.VerticalAlignment = VerticalAlignment.Center;
+        var updates = new Border { BorderBrush = Ui.CardBorder, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 10, 0, 0),
+            Child = Ui.V(6, Ui.Row(12, Ui.H(12, version, Ui.Check("Раз в сутки проверять обновления", Updates.Auto, v => Updates.Auto = v)), check), status) };
         var body = Ui.V(14, Ui.Headline("Настройки"),
             Ui.Caption("Отметьте инструменты, которые нужны в боковом меню. Скрытые не выключаются: мониторинг и проверка сертификатов продолжают работать."),
-            Ui.Columns(28, left, right),
+            Ui.Columns(28, left, right), updates,
             Ui.Row(12, Ui.H(12, all, count), Ui.Button("Готово", w.Close, accent: true)));
         body.Margin = new Thickness(18);
         w.Content = Ui.Scroll(body);
         w.MaxHeight = 760;
-        w.Closed += (_, _) => closed();
+        w.Closed += (_, _) => { Updates.Changed -= ShowUpdate; closed(); };
         Refresh();
         w.ShowDialog(owner);
     }

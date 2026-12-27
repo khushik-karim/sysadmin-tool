@@ -58,6 +58,9 @@ final class Telegram: ObservableObject {
             + "\nНе работал: \(o.durationText) (\(Self.time.string(from: o.start)) – \(Self.time.string(from: o.end ?? Date())))")
     }
 
+    /// Готовый текст: скорость LAN до агента упала или восстановилась.
+    func note(_ text: String) { send(text) }
+
     private static func head(_ title: String, _ o: MonitorOutage, _ group: String?) -> String {
         "\(title): \(o.label)" + (o.comment.map { "\nКомментарий: \($0)" } ?? "") + (group.map { "\nГруппа: \($0)" } ?? "")
     }

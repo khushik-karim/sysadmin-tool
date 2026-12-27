@@ -99,6 +99,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import local.sysadmintool.tools.DnsScreen
 import local.sysadmintool.tools.ToolSettingsDialog
 import local.sysadmintool.tools.ToolVisibility
+import androidx.compose.material.icons.filled.ArrowCircleDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
 import local.sysadmintool.tools.InterferenceScreen
@@ -227,9 +228,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val dnsbl = DnsblState(app, viewModelScope)
     val propagation = PropagationState(viewModelScope)
     val converters = ConvertersState(app, viewModelScope)
+    val updates = local.sysadmintool.core.Updates(app)
     val backup = BackupState(app, viewModelScope, monitor, lan, certs, wol)
 
     init {
+        viewModelScope.launch { updates.loop() }
         // База производителей по MAC (~40 тыс. записей) загружается в фоне.
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { local.sysadmintool.core.Oui.load(app) }
     }
@@ -318,7 +321,7 @@ fun App(vm: AppViewModel = viewModel()) {
         }
     }
 
-    if (showSettings) ToolSettingsDialog(visibility) {
+    if (showSettings) ToolSettingsDialog(visibility, vm.updates) {
         showSettings = false
         if (!visibility.isVisible(tool)) current = visibility.first.name
     }
@@ -332,7 +335,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     Modifier.width(if (width >= 840.dp) 280.dp else 240.dp),
                     drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    Sidebar(tool, visibility, { showSettings = true }) { current = it.name }
+                    Sidebar(tool, visibility, vm.updates, { showSettings = true }) { current = it.name }
                 }
                 ToolPane(
                     vm, tool, wide = true,
@@ -354,7 +357,7 @@ fun App(vm: AppViewModel = viewModel()) {
                         Modifier.width(300.dp),
                         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
-                        Sidebar(tool, visibility, { showSettings = true }) { current = it.name; scope.launch { drawer.close() } }
+                        Sidebar(tool, visibility, vm.updates, { showSettings = true }) { current = it.name; scope.launch { drawer.close() } }
                     }
                 },
             ) {
@@ -439,7 +442,7 @@ private fun ToolPane(
 
 /** Боковая панель, как в macOS: инструменты по разделам, выбранный подсвечен. */
 @Composable
-private fun Sidebar(selected: Tool, visibility: ToolVisibility, settings: () -> Unit, open: (Tool) -> Unit) {
+private fun Sidebar(selected: Tool, visibility: ToolVisibility, updates: local.sysadmintool.core.Updates, settings: () -> Unit, open: (Tool) -> Unit) {
     // Скрытый инструмент, открытый из меню устройства, виден в списке, пока выбран.
     val sections = Tool.entries.filter { visibility.isVisible(it) || it == selected }.groupBy { it.section }
     val listState = rememberLazyListState()
@@ -490,6 +493,17 @@ private fun Sidebar(selected: Tool, visibility: ToolVisibility, settings: () -> 
             }
         }
         HorizontalDivider()
+        updates.available?.let { v ->
+            NavigationDrawerItem(
+                label = { Text("Доступна версия $v") },
+                icon = { Icon(Icons.Filled.ArrowCircleDown, null, Modifier.size(22.dp)) },
+                selected = false,
+                onClick = { updates.open() },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp).height(46.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = NavigationDrawerItemDefaults.colors(unselectedIconColor = local.sysadmintool.ui.Green, unselectedContainerColor = Color.Transparent),
+            )
+        }
         NavigationDrawerItem(
             label = { Text("Настройки") },
             icon = { Icon(Icons.Filled.Settings, null, Modifier.size(22.dp)) },

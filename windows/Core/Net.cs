@@ -158,7 +158,7 @@ public static class Prefs
     static readonly object Lock = new();
     static JsonObject? _root;
 
-    static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SysAdminTool");
+    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SysAdminTool");
     static string FilePath => Path.Combine(Dir, "settings.json");
 
     static JsonObject Root
