@@ -516,9 +516,15 @@ struct MTRHistory: View {
     let samples: [Double?]
 
     var body: some View {
-        let shown = Array(samples.suffix(30))
+        // Показываем столько последних проверок, сколько входит в колонку: столбик 3 pt и промежуток 1 pt.
+        GeometryReader { g in bars(Array(samples.suffix(min(30, max(0, Int((g.size.width + 1) / 4)))))) }
+            .frame(height: 16)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func bars(_ shown: [Double?]) -> some View {
         let peak = max(10, shown.compactMap { $0 }.max() ?? 10)
-        HStack(alignment: .bottom, spacing: 1) {
+        return HStack(alignment: .bottom, spacing: 1) {
             ForEach(shown.indices, id: \.self) { i in
                 if let v = shown[i] {
                     Rectangle()
@@ -532,6 +538,5 @@ struct MTRHistory: View {
             }
         }
         .frame(height: 16, alignment: .bottom)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
