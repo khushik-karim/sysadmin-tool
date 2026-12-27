@@ -106,6 +106,20 @@
     <td align="center">История узла в мониторинге</td>
     <td align="center">Резервная копия</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-month.png" alt="Отчёт о доступности за 30 дней: средняя доступность, падения и простой по узлам"></td>
+    <td><img src="docs/screenshots/mac-snmpwatch.png" alt="Слежение по SNMP: у коммутатора превышен порог загрузки порта, остальные устройства в норме"></td>
+  </tr>
+  <tr>
+    <td align="center">Отчёт о доступности за месяц</td>
+    <td align="center">Слежение по порогам SNMP</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-lan.png" alt="Сканер LAN: проверка сети каждый час, найдено новое устройство"></td>
+  </tr>
+  <tr>
+    <td align="center">Новые устройства в сети</td>
+  </tr>
 </table>
 
 Любой результат можно сохранить как отчёт в PDF или HTML, с карточками, таблицами и графиками:
@@ -158,10 +172,20 @@
   <tr>
     <td><img src="docs/screenshots/android-lanspeed.png" width="260" alt="Скорость LAN: список агентов с последними замерами, расписание и замер до выбранного компьютера"></td>
     <td><img src="docs/screenshots/android-backup.png" width="260" alt="Резервная копия: сохранение и выборочное восстановление"></td>
+    <td><img src="docs/screenshots/android-month.png" width="260" alt="Отчёт о доступности за 30 дней: средняя доступность, падения и простой по узлам"></td>
   </tr>
   <tr>
     <td align="center">Скорость LAN</td>
     <td align="center">Резервная копия</td>
+    <td align="center">Отчёт о доступности</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/android-snmpwatch.png" width="260" alt="Слежение по SNMP: у коммутатора превышен порог загрузки порта, остальные устройства в норме"></td>
+    <td><img src="docs/screenshots/android-lan.png" width="260" alt="Сканер LAN: проверка сети каждый час, найдено новое устройство"></td>
+  </tr>
+  <tr>
+    <td align="center">Слежение по порогам SNMP</td>
+    <td align="center">Новые устройства в сети</td>
   </tr>
 </table>
 
@@ -215,6 +239,20 @@
   <tr>
     <td align="center">Скорость LAN</td>
     <td align="center">Проверка DHCP</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win-month.png" alt="Отчёт о доступности за 30 дней: средняя доступность, падения и простой по узлам"></td>
+    <td><img src="docs/screenshots/win-snmpwatch.png" alt="Слежение по SNMP: у коммутатора превышен порог загрузки порта, остальные устройства в норме"></td>
+  </tr>
+  <tr>
+    <td align="center">Отчёт о доступности за месяц</td>
+    <td align="center">Слежение по порогам SNMP</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win-lan.png" alt="Сканер LAN: проверка сети каждый час, найдено новое устройство"></td>
+  </tr>
+  <tr>
+    <td align="center">Новые устройства в сети</td>
   </tr>
 </table>
 
