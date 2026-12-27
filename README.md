@@ -91,7 +91,7 @@
     <td align="center">SNMP</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/mac-lanspeed.png" alt="Скорость LAN: замер до компьютера с агентом, поле кода, приём, передача и задержка"></td>
+    <td><img src="docs/screenshots/mac-lanspeed.png" alt="Скорость LAN: список агентов с последними замерами, расписание и замер до выбранного компьютера"></td>
     <td><img src="docs/screenshots/mac-dhcp.png" alt="Проверка DHCP: найден лишний сервер в сети"></td>
   </tr>
   <tr>
@@ -156,7 +156,7 @@
     <td align="center">SNMP</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/android-lanspeed.png" width="260" alt="Скорость LAN: замер до компьютера с агентом, поле кода, приём, передача и задержка"></td>
+    <td><img src="docs/screenshots/android-lanspeed.png" width="260" alt="Скорость LAN: список агентов с последними замерами, расписание и замер до выбранного компьютера"></td>
     <td><img src="docs/screenshots/android-backup.png" width="260" alt="Резервная копия: сохранение и выборочное восстановление"></td>
   </tr>
   <tr>
@@ -209,7 +209,7 @@
     <td align="center">SNMP</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/win-lanspeed.png" alt="Скорость LAN: замер до компьютера с агентом, поле кода, приём, передача и задержка"></td>
+    <td><img src="docs/screenshots/win-lanspeed.png" alt="Скорость LAN: список агентов с последними замерами, расписание и замер до выбранного компьютера"></td>
     <td><img src="docs/screenshots/win-dhcp.png" alt="Проверка DHCP: найден лишний сервер в сети"></td>
   </tr>
   <tr>
