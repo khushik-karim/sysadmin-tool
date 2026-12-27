@@ -7,7 +7,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * История проверок за 30 дней: по каждому узлу суммы за каждые 10 минут. Работает в главном потоке.
+ * История проверок за 70 дней (отчёту нужен весь прошлый месяц): по каждому узлу суммы за каждые 10 минут. Работает в главном потоке.
  * Файл узла только дописывается; строки одной десятиминутки при чтении складываются, поэтому сбой ничего не портит.
  * Строка: номер_десятиминутки удачно неудачно сумма_мс макс_мс
  */
@@ -84,6 +84,9 @@ class MonitorHistory(ctx: Context) {
         return r
     }
 
+    /** Десятиминутки с from до to (секунды Unix), по порядку. */
+    fun range(id: String, from: Long, to: Long): List<Bucket> = load(id).filter { it.start in from until to && it.total > 0 }
+
     /** Отрезки подряд по [seconds], последний включает текущий момент; пустые — без проверок. */
     fun series(id: String, seconds: Int, count: Int): List<Bucket> {
         val shift = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000L
@@ -95,7 +98,7 @@ class MonitorHistory(ctx: Context) {
 
     companion object {
         const val SLOT = 600
-        private const val KEEP_DAYS = 31
+        private const val KEEP_DAYS = 70
         /** 99,996 % не должно выглядеть как 100 %. */
         fun percent(share: Double?) = when { share == null -> "—"; share >= 1 -> "100%"; else -> "${(Math.floor(share * 10000) / 100).fmt(2)}%" }
     }

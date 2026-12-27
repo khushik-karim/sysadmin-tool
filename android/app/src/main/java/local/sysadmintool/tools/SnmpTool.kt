@@ -58,6 +58,8 @@ import local.sysadmintool.core.SnmpMath
 import local.sysadmintool.core.SnmpPoint
 import local.sysadmintool.core.SnmpPort
 import local.sysadmintool.core.SnmpSensor
+import local.sysadmintool.core.SnmpWatch
+import local.sysadmintool.core.SnmpWatched
 import local.sysadmintool.core.Validator
 import local.sysadmintool.core.cell
 import local.sysadmintool.core.fmt
@@ -115,13 +117,12 @@ class SnmpState(ctx: Context, private val scope: CoroutineScope) {
 
     fun changeInterval(v: Int) { interval = v; prefs.setLong("snmp.interval", v.toLong()) }
 
-    /** «адрес» или «адрес:порт». */
-    private fun split(s: String): Pair<String, Int>? {
-        val t = s.trim()
-        // Одно двоеточие — порт, несколько — адрес IPv6.
-        if (t.count { it == ':' } != 1) return Validator.host(t)?.let { it to 161 }
-        val h = Validator.host(t.substringBefore(':')) ?: return null
-        return t.substringAfter(':').toIntOrNull()?.takeIf { it in 1..65535 }?.let { h to it }
+    val watch = SnmpWatch.get(ctx).also { it.start() }
+
+    /** Новое устройство для слежения: то, что введено для опроса. */
+    fun watchDraft(): SnmpWatched {
+        val h = host.trim()
+        return if (h.isEmpty() || watch.find(h) != null) SnmpWatched() else SnmpWatched(name = if (target == h) info?.name.orEmpty() else "", host = h, community = community, v2 = v2)
     }
 
     fun stop() {
@@ -133,7 +134,7 @@ class SnmpState(ctx: Context, private val scope: CoroutineScope) {
 
     fun start() {
         stop()
-        val (h, port) = split(host) ?: run { failed = true; status = "Введите адрес устройства, например 192.168.1.1"; return }
+        val (h, port) = SnmpWatch.split(host) ?: run { failed = true; status = "Введите адрес устройства, например 192.168.1.1"; return }
         val comm = community.ifEmpty { "public" }; val ver = v2
         target = host.trim()
         prefs.setString("snmp.host", target); prefs.setBool("snmp.v2", ver)
@@ -270,6 +271,7 @@ fun SnmpScreen(s: SnmpState) {
                 if (s.status.isNotEmpty()) Text(s.status, style = MaterialTheme.typography.bodySmall, color = if (s.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        item { SnmpWatchCard(s) }
         val i = s.info
         if (i == null) {
             item {

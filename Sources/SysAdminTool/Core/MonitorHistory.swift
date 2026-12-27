@@ -1,13 +1,13 @@
 import Foundation
 
-/// История проверок за 30 дней: по каждому узлу суммы за каждые 10 минут.
+/// История проверок за 70 дней (отчёту нужен весь прошлый месяц): по каждому узлу суммы за каждые 10 минут.
 /// Файл узла только дописывается; строки одной десятиминутки при чтении складываются, поэтому сбой ничего не портит.
 /// Строка: номер_десятиминутки удачно неудачно сумма_мс макс_мс
 @MainActor
 final class MonitorHistory {
     static let shared = MonitorHistory()
     static let slotSeconds = 600.0
-    static let keepDays = 31.0
+    static let keepDays = 70.0
 
     struct Bucket {
         var start: Date
@@ -95,6 +95,9 @@ final class MonitorHistory {
         for b in load(id) where b.start > from { r.add(b) }
         return r
     }
+
+    /// Десятиминутки с `from` до `to`, по порядку.
+    func range(_ id: UUID, from: Date, to: Date) -> [Bucket] { load(id).filter { $0.start >= from && $0.start < to && $0.total > 0 } }
 
     /// Отрезки подряд по `seconds`, последний включает текущий момент; пустые — без проверок.
     func series(_ id: UUID, seconds: Double, count: Int) -> [Bucket] {

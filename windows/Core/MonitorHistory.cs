@@ -8,14 +8,14 @@ using Avalonia.Media;
 namespace SysAdminTool.Core;
 
 /// <summary>
-/// История проверок за 30 дней: по каждому узлу суммы за каждые 10 минут. Работает в потоке интерфейса.
+/// История проверок за 70 дней (отчёту нужен весь прошлый месяц): по каждому узлу суммы за каждые 10 минут. Работает в потоке интерфейса.
 /// Файл узла только дописывается; строки одной десятиминутки при чтении складываются, поэтому сбой ничего не портит.
 /// Строка: номер_десятиминутки удачно неудачно сумма_мс макс_мс
 /// </summary>
 public static class MonitorHistory
 {
     public const int SlotSeconds = 600;
-    const int KeepDays = 31;
+    const int KeepDays = 70;
 
     public sealed class Bucket
     {
@@ -104,6 +104,9 @@ public static class MonitorHistory
         foreach (var b in Load(id)) if (b.Start > r.Start) r.Add(b);
         return r;
     }
+
+    /// <summary>Десятиминутки с from до to (секунды Unix), по порядку.</summary>
+    public static List<Bucket> Range(string id, long from, long to) => Load(id).Where(b => b.Start >= from && b.Start < to && b.Total > 0).ToList();
 
     /// <summary>Отрезки подряд по seconds, последний включает текущий момент; пустые — без проверок.</summary>
     public static List<Bucket> Series(string id, int seconds, int count)

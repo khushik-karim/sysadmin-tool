@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
@@ -240,6 +241,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
         }
     }
     var showLog by mutableStateOf(false)
+    var showMonth by mutableStateOf(false)
     var running by mutableStateOf(false)
     var interval by mutableLongStateOf(prefs.long("monitor.interval", 30))
         private set
@@ -698,6 +700,7 @@ fun MonitorScreen(s: MonitorState) {
     s.editing?.let { MonitorEditDialog(s, it) }
     s.historyOf?.let { MonitorHistoryDialog(s, it) }
     if (s.showLog) MonitorLogDialog(s)
+    if (s.showMonth) MonthReportDialog(s)
     if (s.showSettings) MonitorSettingsDialog(s)
     s.notice?.let { n ->
         AlertDialog(onDismissRequest = { s.notice = null }, title = { Text("Список узлов") }, text = { Text(n) },
@@ -738,8 +741,9 @@ fun MonitorScreen(s: MonitorState) {
         ChoiceRow("Интервал", listOf(10L to "10 с", 30L to "30 с", 60L to "1 мин", 300L to "5 мин"), s.interval) { s.changeInterval(it) }
         Row {
             TextButton(onClick = { s.showLog = true }) {
-                Icon(Icons.Filled.History, null); Text(" Журнал падений (${s.outages.size})")
+                Icon(Icons.Filled.History, null); Text(" Журнал (${s.outages.size})")
             }
+            TextButton(onClick = { s.showMonth = true }) { Icon(Icons.Filled.DateRange, null); Text(" Отчёт") }
             Box {
                 TextButton(onClick = { listMenu = true }) { Icon(Icons.AutoMirrored.Filled.List, null); Text(" Список") }
                 DropdownMenu(listMenu, { listMenu = false }) {

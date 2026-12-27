@@ -194,6 +194,7 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var outages: [MonitorOutage] = Store.load("monitor.log", as: [MonitorOutage].self) ?? []
     @Published var showLog = false
     @Published var showSettings = false
+    @Published var showMonth = false
     @Published var error: String?
     @Published var lastRound: Date?
 
@@ -671,7 +672,7 @@ struct MonitorView: View {
                 Button { model.add() } label: { Label("Добавить", systemImage: "plus") }
             }
             HStack(spacing: 14) {
-                RunButton(isRunning: model.running, startTitle: "Начать мониторинг", start: model.start, stop: model.stop)
+                RunButton(isRunning: model.running, startTitle: "Начать", start: model.start, stop: model.stop)
                 Picker("Интервал", selection: $model.interval) {
                     ForEach(MonitorModel.intervals, id: \.0) { Text($0.1).tag($0.0) }
                 }
@@ -680,6 +681,8 @@ struct MonitorView: View {
                     .help("Уведомления, работа в фоне и автозапуск")
                 Button { model.showLog = true } label: { Label("Журнал (\(model.outages.count))", systemImage: "clock.arrow.circlepath") }
                     .help("Журнал падений: когда узел упал, сколько лежал и почему")
+                Button { model.showMonth = true } label: { Label("Отчёт", systemImage: "doc.text") }
+                    .help("Отчёт о доступности за месяц: PDF для руководителя или заказчика")
                 Menu {
                     Button("Импорт из файла…") { model.importList() }
                     Button("Экспорт в файл…") { model.exportList() }.disabled(model.targets.isEmpty)
@@ -687,17 +690,13 @@ struct MonitorView: View {
                 .fixedSize()
                 .help("Загрузить узлы из CSV или сохранить список для другого компьютера, телефона или Excel")
                 Spacer(minLength: 0)
-                if let d = model.lastRound {
-                    Text(d.formatted(date: .omitted, time: .standard)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                        .help("Время последней проверки")
-                }
             }
             if let e = model.error { Text(e).foregroundStyle(.red) }
             HStack(spacing: 10) {
                 StatCard(title: "Узлов", value: "\(model.targets.count)")
                 StatCard(title: "Доступны", value: "\(model.upCount)", color: .green)
                 StatCard(title: "Недоступны", value: "\(model.downCount)", color: model.downCount > 0 ? .red : .primary)
-                StatCard(title: "Состояние", value: !model.running ? "остановлен" : QuietHours.active ? "тихие часы" : "идёт", color: model.running ? .green : .secondary)
+                StatCard(title: model.lastRound.map { "Проверка в \($0.formatted(date: .omitted, time: .standard))" } ?? "Состояние", value: !model.running ? "остановлен" : QuietHours.active ? "тихие часы" : "идёт", color: model.running ? .green : .secondary)
             }
             Table(of: MonitorTarget.self) {
                 TableColumn("") { t in
@@ -827,6 +826,7 @@ struct MonitorView: View {
             .sheet(item: $model.editing) { MonitorEditSheet(model: model, target: $0) }
             .sheet(item: $model.historyOf) { MonitorHistorySheet(model: model, target: $0) }
             .sheet(isPresented: $model.showLog) { MonitorLogSheet(model: model) }
+            .sheet(isPresented: $model.showMonth) { MonthReportSheet(model: model) }
             .sheet(isPresented: $model.showSettings) { MonitorSettingsSheet(model: model) }
             .alert("Список узлов", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
                 Button("OK") {}

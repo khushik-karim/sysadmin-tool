@@ -203,7 +203,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val wifi = WifiState(app, viewModelScope)
     val heatmap = HeatmapState(app, viewModelScope)
     val interference = InterferenceState(app, viewModelScope)
-    val lan = LanState(app, viewModelScope)
+    val lan = LanState.get(app).also { local.sysadmintool.core.LanWatch.get(app).start() }
     val netmap = NetMapState(lan, viewModelScope)
     val zone = ZoneState(app, viewModelScope)
     val ping = PingState(viewModelScope)
@@ -553,7 +553,7 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
 }
 /** Кнопка «Экспорт»: PDF с графиками (через печать), HTML, текст или «поделиться». */
 @Composable
-private fun ExportAction(title: String, report: () -> Report) {
+internal fun ExportAction(title: String, report: () -> Report) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf("") }

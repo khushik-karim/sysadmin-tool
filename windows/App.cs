@@ -331,6 +331,8 @@ public sealed class MainWindow : Window
         Telegram.Resume();
         Get<CertsTool>().StartAutoCheck();
         LanAgents.Start();
+        SnmpWatch.Start();
+        LanWatch.Start();
         Updates.Start();
     }
 

@@ -38,7 +38,7 @@ object Notifier {
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_alert)
             .setContentTitle(title)
-            .setContentText(body)
+            .setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

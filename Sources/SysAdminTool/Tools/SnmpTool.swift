@@ -188,6 +188,8 @@ final class SnmpModel: ObservableObject {
 
 struct SnmpView: View {
     @ObservedObject var model: SnmpModel
+    @ObservedObject private var watch = SnmpWatch.shared
+    @State private var showWatch = false
 
     static func color(_ t: RTone) -> Color {
         switch t { case .good: .green; case .warn: .orange; case .bad: .red; case .muted: .secondary; default: .primary }
@@ -206,7 +208,13 @@ struct SnmpView: View {
                 Picker("Интервал", selection: $model.interval) { ForEach([5, 10, 30, 60], id: \.self) { Text("\($0) с").tag($0) } }.frame(width: 140)
                     .onChange(of: model.interval) { UserDefaults.standard.set(model.interval, forKey: "snmp.interval") }
                 RunButton(isRunning: model.running, start: model.start, stop: model.stop)
+                Button { showWatch = true } label: {
+                    Label(watch.devices.isEmpty ? "Слежение" : "Слежение (\(watch.devices.count))", systemImage: watch.alerts > 0 ? "bell.badge.fill" : "bell")
+                        .foregroundStyle(watch.alerts > 0 ? Color.orange : .primary)
+                }
+                .help("Опрашивать устройства в фоне и сообщать о превышении порогов")
             }
+            .sheet(isPresented: $showWatch) { SnmpWatchSheet(model: model) }
 
             if !model.status.isEmpty {
                 Text(model.status).font(.callout).foregroundStyle(model.failed ? Color.red : .secondary)

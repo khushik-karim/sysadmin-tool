@@ -33,6 +33,9 @@ struct KnownDevice: Codable, Identifiable, Hashable {
 
 @MainActor
 final class LANModel: ObservableObject {
+    /// Одна на программу: историю пополняет и поиск новых устройств в фоне.
+    static let shared = LANModel()
+
     @Published var hosts: [LANHost] = []
     @Published var history: [String: KnownDevice] = Store.load("lan.history", as: [String: KnownDevice].self) ?? [:]
     @Published var showHistory = false
@@ -83,15 +86,9 @@ final class LANModel: ObservableObject {
 
         // Proxy ARP: некоторые роутеры отвечают своим MAC за любой адрес подсети.
         // Если один MAC отвечает за много адресов — это не устройства, скрываем их.
-        var perMAC: [String: Int] = [:]
-        for e in entries { perMAC[e.mac, default: 0] += 1 }
-        var proxyHidden = 0
-        entries = entries.filter { e in
-            guard (perMAC[e.mac] ?? 0) > 3, e.ip != gateway else { return true }
-            proxyHidden += 1
-            return false
-        }
-        self.proxyHidden = proxyHidden
+        let real = Self.withoutProxy(entries, gateway: gateway)
+        entries = real.list
+        proxyHidden = real.hidden
 
         await NetInfo.loadMacs()
         let ownIPs = Set(NetInfo.interfaces().flatMap { $0.ipv4.map(\.address) })
@@ -121,6 +118,35 @@ final class LANModel: ObservableObject {
         remember()
     }
 
+    static func withoutProxy(_ entries: [ARPTable.Entry], gateway: String?) -> (list: [ARPTable.Entry], hidden: Int) {
+        var perMAC: [String: Int] = [:]
+        for e in entries { perMAC[e.mac, default: 0] += 1 }
+        let list = entries.filter { (perMAC[$0.mac] ?? 0) <= 3 || $0.ip == gateway }
+        return (list, entries.count - list.count)
+    }
+
+    /// Устройства, найденные в фоне: обновляет историю и возвращает незнакомые. mark — отметить их «Новое».
+    func absorb(_ list: [ARPTable.Entry], mark: Bool) async -> [KnownDevice] {
+        let unknown = list.filter { Self.validMAC($0.mac) && history[$0.mac] == nil }
+        let names = await withTaskGroup(of: (String, String).self) { g in
+            for e in unknown { g.addTask { (e.mac, Self.reverseName(e.ip)) } }
+            var r: [String: String] = [:]
+            for await (mac, name) in g { r[mac] = name }
+            return r
+        }
+        let now = Date()
+        var fresh: [KnownDevice] = []
+        for e in list where Self.validMAC(e.mac) {
+            if var k = history[e.mac] { k.ip = e.ip; k.lastSeen = now; history[e.mac] = k; continue }
+            let d = KnownDevice(mac: e.mac, ip: e.ip, name: names[e.mac] ?? "", firstSeen: now, lastSeen: now)
+            history[e.mac] = d; fresh.append(d)
+            if mark { seenThisSession.insert(e.mac) }
+        }
+        for i in hosts.indices { hosts[i].isNew = seenThisSession.contains(hosts[i].mac) }
+        Store.save("lan.history", history)
+        return fresh
+    }
+
     var newCount: Int { hosts.filter(\.isNew).count }
 
     fileprivate static func validMAC(_ m: String) -> Bool {
@@ -128,7 +154,7 @@ final class LANModel: ObservableObject {
     }
 
     /// Новые устройства в этом запуске приложения (метка «Новое» держится до перезапуска).
-    private var seenThisSession: Set<String> = []
+    fileprivate(set) var seenThisSession: Set<String> = []
 
     /// Обновить историю: новые MAC помечаются «Новое». Первое сканирование только наполняет историю.
     private func remember() {
@@ -350,6 +376,7 @@ final class LANModel: ObservableObject {
 
 struct LANView: View {
     @ObservedObject var model: LANModel
+    @ObservedObject private var watch = LanWatch.shared
 
     var body: some View {
         ToolPage(tool: .lan, subtitle: "Поиск устройств в локальной сети (ARP-sweep + ARP-таблица)", report: { model.report }) {
@@ -384,6 +411,18 @@ struct LANView: View {
                 }
                 Spacer()
                 Text("Двойной щелчок — имя и заметка, правый клик — действия").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                Picker("Сообщать о новых устройствах", selection: Binding(get: { watch.every }, set: { v in
+                    watch.change(v)
+                    if v > 0 { Task { _ = await Notifier.requestPermission() } }
+                })) { ForEach(LanWatch.schedules, id: \.self) { Text(LanWatch.title($0)).tag($0) } }
+                .fixedSize()
+                .help("Программа сама проверяет сеть и сообщает о незнакомых устройствах. Работает, пока программа открыта или включена работа в фоне.")
+                if watch.busy { ProgressView().controlSize(.small) }
+                Text(watch.status).font(.callout).foregroundStyle(watch.elsewhere ? .orange : .secondary).lineLimit(1).help(watch.status)
+                if watch.elsewhere { Button("Следить за этой сетью") { watch.follow() } }
+                Spacer(minLength: 0)
             }
             if model.needsPermission {
                 HStack {

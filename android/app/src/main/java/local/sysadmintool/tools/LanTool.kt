@@ -63,7 +63,12 @@ import kotlinx.coroutines.withContext
 import local.sysadmintool.core.IPv4
 import local.sysadmintool.core.NetInfo
 import local.sysadmintool.core.DeviceMenu
+import local.sysadmintool.core.LanWatch
 import local.sysadmintool.core.Prefs
+import local.sysadmintool.core.rememberNotificationRequest
+import local.sysadmintool.ui.ChoiceRow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import local.sysadmintool.core.Backup
 import local.sysadmintool.ui.Orange
 import org.json.JSONObject
@@ -110,7 +115,14 @@ data class KnownDevice(
  * узлы ищем активно: TCP-пробы на типовые порты (ответ RST «connection refused» тоже
  * значит, что узел жив) и ping. MAC виден только на старых версиях Android.
  */
-class LanState(private val ctx: Context, private val scope: CoroutineScope) {
+class LanState private constructor(private val ctx: Context, private val scope: CoroutineScope) {
+    companion object {
+        /** Одно на программу: историю пополняет и поиск новых устройств в фоне. */
+        @android.annotation.SuppressLint("StaticFieldLeak")   // хранится только контекст приложения
+        private var instance: LanState? = null
+        fun get(ctx: Context): LanState = instance ?: LanState(ctx.applicationContext, CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)).also { instance = it }
+    }
+
     var subnet by mutableStateOf("")
     var selfIp by mutableStateOf<String?>(null)
     var gateway by mutableStateOf<String?>(null)
@@ -132,6 +144,7 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
     /** Новые устройства в этом запуске приложения. */
     val newKeys = mutableStateListOf<String>()
     var showHistory by mutableStateOf(false)
+    val watch get() = LanWatch.get(ctx)
 
     fun isNew(h: LanHost) = h.historyKey in newKeys
 
@@ -226,12 +239,42 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
         return r
     }
 
-    private val ownIps by lazy { NetInfo.interfaces().flatMap { i -> i.ipv4.map { it.address } }.toSet() }
+    private var ownIps = emptySet<String>()
+
+    /** Проверка сети в фоне: экран не меняется, своё устройство не возвращается. */
+    suspend fun sweep(first: Long, last: Long, self: String): List<LanHost> = kotlinx.coroutines.coroutineScope {
+        ownIps = NetInfo.interfaces().flatMap { i -> i.ipv4.map { it.address } }.toSet()
+        val sem = Semaphore(64)
+        val found = (first..last).map { n -> async(Dispatchers.IO) { sem.withPermit { IPv4.str(n).takeIf { it != self }?.let { probe(it, n) } } } }.awaitAll().filterNotNull().filter { it.via != "self" }
+        val arp = withContext(Dispatchers.IO) { readArp() }
+        found.map { h -> async(Dispatchers.IO) { h.copy(name = reverse(h.ip), mac = arp[h.ip]) } }.awaitAll()
+    }
+
+    private fun reverse(ip: String): String? = try { InetAddress.getByName(ip).canonicalHostName.takeIf { it != ip } } catch (_: Exception) { null }
+
+    /** Устройства, найденные в фоне: обновляет историю и возвращает незнакомые. mark — отметить их «Новое». */
+    fun absorb(list: List<LanHost>, mark: Boolean): List<KnownDevice> {
+        val now = System.currentTimeMillis(); val fresh = ArrayList<KnownDevice>()
+        // Без MAC знакомое устройство с новым IP узнаём по имени в DNS.
+        val names = history.values.mapNotNull { it.name?.lowercase() }.toSet()
+        for (h in list) {
+            val k = h.historyKey; val old = history[k]
+            if (old != null) { history[k] = old.copy(ip = h.ip, mac = h.mac ?: old.mac, name = h.name ?: old.name, last = now); continue }
+            val d = KnownDevice(k, h.ip, h.mac, h.name, now, now)
+            history[k] = d
+            if (h.mac == null && h.name?.lowercase() in names) continue
+            fresh += d
+            if (mark && k !in newKeys) newKeys += k
+        }
+        saveHistory()
+        return fresh
+    }
 
     private val probePorts = listOf(80, 443, 22, 445, 139, 62078, 8080, 554, 5000, 7000, 9100, 3389)
 
     fun detect() {
         val a = NetInfo.active(ctx)
+        ownIps = NetInfo.interfaces().flatMap { i -> i.ipv4.map { it.address } }.toSet()
         gateway = a?.gateway
         selfIp = a?.ipv4?.address
         val v4 = a?.ipv4
@@ -272,9 +315,7 @@ class LanState(private val ctx: Context, private val scope: CoroutineScope) {
             val arp = withContext(Dispatchers.IO) { readArp() }
             val named = hosts.map { h ->
                 launch(Dispatchers.IO) {
-                    val name = try {
-                        InetAddress.getByName(h.ip).canonicalHostName.takeIf { it != h.ip }
-                    } catch (e: Exception) { null }
+                    val name = reverse(h.ip)
                     withContext(Dispatchers.Main) {
                         val i = hosts.indexOfFirst { it.ip == h.ip }
                         if (i >= 0) hosts[i] = hosts[i].copy(name = name, mac = arp[h.ip])
@@ -351,6 +392,13 @@ fun LanScreen(s: LanState) {
             TextButton(onClick = { s.showHistory = true }) {
                 Icon(Icons.Filled.History, null); Text(" История (${s.history.size})")
             }
+        }
+        val watch = s.watch; val ask = rememberNotificationRequest { }
+        ChoiceRow("О новых", LanWatch.SCHEDULES.map { it to LanWatch.title(it) }, watch.every) { watch.change(it); if (it > 0) ask() }
+        if (watch.every > 0) {
+            Text(watch.status, style = MaterialTheme.typography.bodySmall, color = if (watch.elsewhere) Orange else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (watch.elsewhere) TextButton({ watch.follow() }) { Text("Следить за этой сетью") }
+            else Text("Проверяем сеть, пока программа открыта или включён «Мониторинг» с работой в фоне", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (s.showHistory) LanHistoryDialog(s)
         s.editing?.let { DeviceInfoDialog(s, it) }

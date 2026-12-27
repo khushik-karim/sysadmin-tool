@@ -289,7 +289,7 @@ public static class QuietHours
     static bool Contains(int m, int from, int to) => from <= to ? m >= from && m < to : m >= from || m < to;
 }
 
-public sealed class MonitorTool : ToolView
+public sealed partial class MonitorTool : ToolView
 {
     public enum Kind { Ping, Tcp, Http }
     public sealed class Target
@@ -458,11 +458,13 @@ public sealed class MonitorTool : ToolView
         log.Click += (_, _) => ShowLog();
         var settings = Ui.Button("Настройки", ShowSettings, MaterialIconKind.CogOutline);
         ToolTip.SetTip(settings, "Уведомления, работа в фоне и автозапуск");
+        var month = Ui.Button("Отчёт", ShowMonth, MaterialIconKind.FileChartOutline);
+        ToolTip.SetTip(month, "Доступность узлов за месяц: проценты, падения и простой. Сохраняется в PDF");
         var top = Ui.V(12,
             Ui.Row(8, _address, _kind, _port, _comment, Ui.H(2, _group, _groupPick), Ui.Button("Добавить", Add, MaterialIconKind.Plus)),
             Ui.Row(12, Ui.H(14, _run,
                     Ui.H(6, Ui.Caption("Интервал"), _intervalBox),
-                    settings, log, list),
+                    settings, log, month, list),
                 _last),
             Ui.Columns(8, _count, _up, _down, _state));
         top.Margin = new Thickness(0, 0, 0, 12);

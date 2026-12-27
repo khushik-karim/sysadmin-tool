@@ -282,7 +282,7 @@ public sealed class LanTool : ToolView
         _run = new Ui.RunButton("Сканировать", "Стоп", Start, () => _cts?.Cancel());
         _subnet.OnEnter(Start);
         _historyButton = Ui.Button("История", ShowHistory, MaterialIconKind.History);
-        var top = Ui.V(10, Ui.Row(8, Ui.H(8, Ui.Caption("Сеть"), _subnet), _historyButton, _run), _progress, _status);
+        var top = Ui.V(10, Ui.Row(8, Ui.H(8, Ui.Caption("Сеть"), _subnet), _historyButton, _run), _progress, _status, WatchRow());
         top.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(top, Dock.Top);
         var hint = Ui.Caption("Узлы ищутся ping-опросом всей подсети; устройства, которые не отвечают на ping, находятся по ARP-таблице. Двойной щелчок по строке — своё имя, тип и заметка, правый клик — действия с устройством.");
@@ -290,6 +290,19 @@ public sealed class LanTool : ToolView
         DockPanel.SetDock(hint, Dock.Bottom);
         Content = new DockPanel { Children = { top, hint, _table } };
         UpdateHistoryButton();
+    }
+
+    /// <summary>«Сообщать о новых устройствах»: расписание и состояние.</summary>
+    static Control WatchRow()
+    {
+        var label = Ui.Text("Сообщать о новых устройствах", 13); label.VerticalAlignment = VerticalAlignment.Center;
+        var box = Ui.Combo(LanWatch.Schedules.Select(LanWatch.Title), Array.IndexOf(LanWatch.Schedules, LanWatch.Every), i => LanWatch.Change(LanWatch.Schedules[i]), 160);
+        ToolTip.SetTip(box, "Программа сама проверяет сеть и сообщает о незнакомых устройствах. Работает, пока программа открыта или включена работа в фоне.");
+        var status = Ui.Text("", 12, Ui.Secondary); status.VerticalAlignment = VerticalAlignment.Center;
+        var follow = Ui.Button("Следить за этой сетью", LanWatch.Follow);
+        void Refresh() { status.Text = LanWatch.Status; status.Foreground = LanWatch.Elsewhere ? Ui.Orange : Ui.Secondary; follow.IsVisible = LanWatch.Elsewhere; }
+        LanWatch.Changed += Refresh; Refresh();
+        return Ui.H(10, label, box, status, follow);
     }
 
     public override void Shown() { if (string.IsNullOrEmpty(_subnet.Text)) Detect(); }
@@ -419,6 +432,24 @@ public sealed class LanTool : ToolView
             }
         }
         SaveHistory();
+    }
+
+    /// <summary>Устройства, найденные в фоне: обновляет историю и возвращает незнакомые. mark — отметить их «Новое».</summary>
+    public async Task<List<Known>> Absorb(List<KeyValuePair<string, string>> list, bool mark)
+    {
+        var names = (await Task.WhenAll(list.Where(x => !_history.ContainsKey(x.Value)).DistinctBy(x => x.Value)
+            .Select(async x => (x.Value, Name: await DnsClient.ReverseLookupAsync(x.Key, 2000) ?? await NetBios.NameAsync(x.Key))))).ToDictionary(x => x.Value, x => x.Name);
+        var now = DateTime.Now;
+        var fresh = new List<Known>();
+        foreach (var (ip, mac) in list)
+        {
+            if (_history.TryGetValue(mac, out var old)) { old.Ip = ip; old.Last = now; continue; }
+            fresh.Add(_history[mac] = new Known { Key = mac, Ip = ip, Mac = mac, Name = names.GetValueOrDefault(mac), First = now, Last = now });
+            if (mark) _newKeys.Add(mac);
+        }
+        SaveHistory();
+        Render();
+        return fresh;
     }
 
     void SaveHistory()

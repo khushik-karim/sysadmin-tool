@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Telegram.shared.resume()
         Task { await CertsModel.shared.autoCheckLoop() }
         Task { await LanAgents.shared.loop() }
+        Task { await SnmpWatch.shared.loop() }
+        Task { await LanWatch.shared.loop() }
         Task { await Updates.shared.loop() }
         StatusBar.shared.refresh()
         if Background.enabled, Background.startedHidden {
@@ -160,7 +162,7 @@ struct ContentView: View {
     @StateObject private var heatmap = HeatmapModel()
     @StateObject private var interference = InterferenceModel()
     @ObservedObject private var updates = Updates.shared
-    @StateObject private var lan = LANModel()
+    @StateObject private var lan = LANModel.shared
     @StateObject private var ping = PingModel()
     @StateObject private var trace = TracerouteModel()
     @StateObject private var mtr = MTRModel()

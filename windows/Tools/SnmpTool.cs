@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Material.Icons;
 using SysAdminTool.Core;
 
 namespace SysAdminTool.Tools;
@@ -15,6 +16,7 @@ public sealed class SnmpTool : ToolView
     // Работает как пароль, поэтому на диск не сохраняется.
     readonly TextBox _community = Ui.Field("community", "public", 140);
     readonly Ui.RunButton _run;
+    readonly Button _watch;
     readonly TextBlock _status = Ui.Text("", 13, Ui.Secondary, wrap: true, select: true);
     readonly StackPanel _head = Ui.V(10);
     readonly TextBlock _descr = Ui.Text("", 12, Ui.Secondary);
@@ -39,12 +41,16 @@ public sealed class SnmpTool : ToolView
     public SnmpTool()
     {
         _run = new Ui.RunButton("Запуск", "Стоп", Start, Stop);
+        _watch = Ui.Button("Слежение", ShowWatch, MaterialIconKind.BellOutline);
+        ToolTip.SetTip(_watch, "Опрашивать устройства в фоне и сообщать о превышении порогов");
+        _watch.VerticalAlignment = VerticalAlignment.Center;
+        SnmpWatch.Changed += WatchState; WatchState();
         _host.OnEnter(Start); _community.OnEnter(Start);
         ToolTip.SetTip(_community, "Строка доступа SNMP, задаётся на устройстве. Не сохраняется после закрытия программы.");
         var top = Ui.V(10, Ui.Row(8, _host, _community,
             Ui.Combo(["v2c", "v1"], _v2 ? 0 : 1, i => { _v2 = i == 0; Prefs.SetString("snmp.version", _v2 ? "2c" : "1"); }, 80),
             Ui.Combo(Intervals.Select(i => $"{i} с"), Array.IndexOf(Intervals, _interval), i => { _interval = Intervals[i]; Prefs.SetString("snmp.interval", $"{_interval}"); }, 85),
-            _run), _status);
+            _run, _watch), _status);
         top.Margin = new Thickness(0, 0, 0, 10);
         DockPanel.SetDock(top, Dock.Top);
 
@@ -70,6 +76,26 @@ public sealed class SnmpTool : ToolView
 
     static Control Dot(IBrush c, Control text) => Ui.H(6, new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = c }, text);
 
+    int _alerts = -1, _watched = -1;
+    void WatchState()
+    {
+        var (n, bad) = (SnmpWatch.List.Count, SnmpWatch.Alerts);
+        if ((n, bad) == (_watched, _alerts)) return;
+        (_watched, _alerts) = (n, bad);
+        var color = bad > 0 ? Ui.Orange : Ui.Primary;
+        _watch.Content = Ui.H(6, Ui.Icon(bad > 0 ? MaterialIconKind.BellAlert : MaterialIconKind.BellOutline, 16, color), Ui.Text(n > 0 ? $"Слежение ({n})" : "Слежение", 13, color));
+    }
+
+    void ShowWatch()
+    {
+        var w = new SnmpWatchWindow(() =>
+        {
+            var host = (_host.Text ?? "").Trim();
+            return host.Length == 0 || SnmpWatch.Find(host) != null ? new() : new() { Name = _target == host ? _info?.Name ?? "" : "", Host = host, Community = _community.Text ?? "", V2 = _v2 };
+        });
+        if ((TopLevel.GetTopLevel(this) as Window ?? MainWindow.Instance) is { } o) w.ShowDialog(o); else w.Show();
+    }
+
     public void StartFor(string host) { Stop(); _host.Text = host; Start(); }
 
     void Stop()
@@ -87,20 +113,10 @@ public sealed class SnmpTool : ToolView
         _status.Foreground = failed ? Ui.Red : Ui.Secondary;
     }
 
-    /// <summary>«адрес» или «адрес:порт».</summary>
-    static (string Host, int Port)? Split(string? s)
-    {
-        var t = (s ?? "").Trim();
-        // Одно двоеточие — порт, несколько — адрес IPv6.
-        var parts = t.Split(':');
-        if (parts.Length != 2) return Validator.Host(t) is { } a ? (a, 161) : null;
-        return Validator.Host(parts[0]) is { } h && int.TryParse(parts[1], out var p) && p is > 0 and <= 65535 ? (h, p) : null;
-    }
-
     async void Start()
     {
         Stop();
-        if (Split(_host.Text) is not { } a) { Status("Введите адрес устройства, например 192.168.1.1", true); return; }
+        if (SnmpWatch.Split(_host.Text) is not { } a) { Status("Введите адрес устройства, например 192.168.1.1", true); return; }
         var cts = _cts = new CancellationTokenSource();
         var comm = string.IsNullOrEmpty(_community.Text) ? "public" : _community.Text;
         var v2 = _v2;
