@@ -45,6 +45,8 @@ data class LanResult(
  * TCP 47813, первая строка «SATLAN1 ОПЕРАЦИЯ сеанс мс имя», ответ «OK система|имя» или «BUSY».
  * PING — эхо по байту; DOWN — данные отсюда заданное время; UP — данные сюда, обратно каждые 250 мс
  * идут отметки (мс и байты, по 8 байт). Скорость всегда считает получатель: у отправителя её завышают буферы.
+ * Если у принимающей стороны задан код (агент), до «OK» она пишет «AUTH случайная_строка», а в ответ ждёт подпись
+ * HMAC-SHA256 этой строки и запроса: сам код по сети не идёт. Неверная подпись — «DENIED».
  * Поиск: UDP на том же порту, «SATLAN1?» → «SATLAN1!порт|система|имя».
  */
 object LanSpeed {
@@ -251,8 +253,19 @@ class LanSpeedServer(ctx: Context) {
     }
 }
 
+/** Код доступа агента: 10 знаков. Регистр, пробелы и дефисы не важны. */
+object LanCode {
+    fun clean(s: String) = s.uppercase(java.util.Locale.ROOT).filter { it in 'A'..'Z' || it in '0'..'9' }
+    fun sign(code: String, nonce: String, op: String, session: String, ms: Int): String {
+        val m = javax.crypto.Mac.getInstance("HmacSHA256")
+        m.init(javax.crypto.spec.SecretKeySpec(clean(code).toByteArray(), "HmacSHA256"))
+        return m.doFinal("SATLAN1|$nonce|$op|$session|$ms".toByteArray()).joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+    }
+}
+
 /** Сторона, которая запускает замер. */
-class LanSpeedClient(ctx: Context) {
+class LanSpeedClient(ctx: Context, code: String = "") {
+    private val code = LanCode.clean(code)
     private val name = LanSpeed.deviceName(ctx)
     private val session = Random.nextLong(1, Long.MAX_VALUE).toString(36)
     private val open: MutableSet<Socket> = Collections.synchronizedSet(HashSet())
@@ -281,10 +294,15 @@ class LanSpeedClient(ctx: Context) {
     }
 
     private fun hello(s: Socket, op: String, ms: Int): Pair<String, String> {
-        val r = try {
-            s.getOutputStream().write("SATLAN1 $op $session $ms $name\n".toByteArray()); LanSpeed.line(s.getInputStream())
-        } catch (_: IOException) { null }
+        fun ask(line: String) = try { s.getOutputStream().write("$line\n".toByteArray()); LanSpeed.line(s.getInputStream()) } catch (_: IOException) { null }
+        var r = ask("SATLAN1 $op $session $ms $name")
         check()
+        if (r?.startsWith("AUTH ") == true) {
+            if (code.isEmpty()) throw LanSpeedException("Устройство защищено кодом. Введите код доступа, который показал агент при установке")
+            r = ask(LanCode.sign(code, r.drop(5), op, session, ms)); check()
+            if (r == null) throw LanSpeedException("Соединение прервалось при проверке кода")
+        }
+        if (r == "DENIED") throw LanSpeedException("Неверный код доступа. Проверьте код, который показал агент при установке")
         if (r == null) throw LanSpeedException("Ответила не наша программа, или соединение оборвалось")
         if (r == "BUSY") throw LanSpeedException("Устройство занято другим замером, повторите чуть позже")
         if (!r.startsWith("OK ")) throw LanSpeedException("По этому адресу отвечает другая программа")

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Версия общая с программой: берётся из windows/SysAdminTool.csproj в agent/build.sh -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>SysAdminAgent</RootNamespace>
+    <AssemblyName>SysAdminAgent</AssemblyName>
+    <ApplicationIcon>../../windows/Assets/AppIcon.ico</ApplicationIcon>
+    <Product>SysAdmin Agent</Product>
+    <Company>SysAdmin Tool</Company>
+    <Copyright>SysAdmin Tool</Copyright>
+    <DebugType>none</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
+    <Deterministic>true</Deterministic>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="11.0.1" />
+    <Compile Include="../../windows/Core/LanSpeed.cs" />
+    <Compile Include="../../windows/Core/NetInfo.cs" />
+  </ItemGroup>
+</Project>

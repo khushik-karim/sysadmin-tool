@@ -1,9 +1,12 @@
+import CryptoKit
 import Foundation
 
 /// Скорость между двумя устройствами с этой программой. Обмен одинаков на macOS, Windows и Android:
 /// TCP 47813, первая строка «SATLAN1 ОПЕРАЦИЯ сеанс мс имя», ответ «OK система|имя» или «BUSY».
 /// PING — эхо по байту; DOWN — данные отсюда заданное время; UP — данные сюда, обратно каждые 250 мс
 /// идут отметки (мс и байты, по 8 байт). Скорость всегда считает получатель: у отправителя её завышают буферы.
+/// Если у принимающей стороны задан код (агент), до «OK» она пишет «AUTH случайная_строка», а в ответ ждёт подпись
+/// HMAC-SHA256 этой строки и запроса: сам код по сети не идёт. Неверная подпись — «DENIED».
 /// Поиск: UDP на том же порту, «SATLAN1?» → «SATLAN1!порт|система|имя».
 enum LanSpeed {
     static let port = 47813, streams = 4, chunk = 128 * 1024, warmup = 1500.0
@@ -61,6 +64,28 @@ enum LanSpeed {
         if hi > lo * 2, hi - lo > 20 { n.append((.warn, "В одну сторону заметно быстрее, чем в другую. По Wi-Fi так бывает из-за слабого передатчика или помех, по кабелю — из-за ошибок на порту.")) }
         if let p = r.ping, let l = r.loaded, l - p > 50 { n.append((.warn, "Под нагрузкой задержка выросла на \(Int((l - p).rounded())) мс: во время больших копирований звонки и удалённый рабочий стол будут подтормаживать.")) }
         return n
+    }
+}
+
+/// Код доступа агента: 10 знаков без похожих друг на друга букв и цифр. Регистр, пробелы и дефисы не важны.
+enum LanCode {
+    private static let letters = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
+    static let minimum = 8
+
+    static func make() -> String { String((0..<10).map { _ in letters.randomElement()! }) }
+    static func clean(_ s: String) -> String { String(s.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }) }
+    static func pretty(_ s: String) -> String { s.count == 10 ? "\(s.prefix(5))-\(s.suffix(5))" : s }
+    static func nonce() -> String { (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
+
+    private static func mac(_ code: String, _ nonce: String, _ op: String, _ session: String, _ ms: Int) -> HMAC<SHA256>.MAC {
+        HMAC<SHA256>.authenticationCode(for: Data("SATLAN1|\(nonce)|\(op)|\(session)|\(ms)".utf8), using: SymmetricKey(data: Data(clean(code).utf8)))
+    }
+    static func sign(_ code: String, nonce: String, op: String, session: String, ms: Int) -> String {
+        mac(code, nonce, op, session, ms).map { String(format: "%02x", $0) }.joined()
+    }
+    static func check(_ answer: String?, _ code: String, nonce: String, op: String, session: String, ms: Int) -> Bool {
+        let a = Array((answer ?? "").utf8), b = Array(sign(code, nonce: nonce, op: op, session: session, ms: ms).utf8)
+        return a.count == b.count && zip(a, b).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 }
 
@@ -150,12 +175,16 @@ final class LanSocket {
 /// Принимающая сторона. Работает только пока её включил пользователь, пускает только адреса локальной сети,
 /// одновременно ведёт один замер, полученное сразу выбрасывает.
 final class LanSpeedServer: @unchecked Sendable {
-    struct State { var peer = "", ip = "", op = "", rate: Double?; var tests = 0; var lastUsed = Date() }
+    struct State { var peer = "", ip = "", op = "", rate: Double?; var tests = 0, denied = 0, deniedIp = ""; var lastUsed = Date() }
 
     private let lock = NSLock()
     private var stopped = false, session = "", active = 0, bytes: UInt64 = 0, seen = (t: LanSocket.now(), b: UInt64(0))
     private var st = State()
-    private let name = LanSpeed.deviceName, noise = LanSocket.noise()
+    private let name = LanSpeed.deviceName, noise = LanSocket.noise(), code: String, system: String
+    private var connections = 0
+
+    /// Пустой код — пускать всех из локальной сети. Агент подписывается, чтобы в поиске его было видно.
+    init(code: String = "", agent: Bool = false) { self.code = LanCode.clean(code); system = agent ? "macOS, агент" : "macOS" }
 
     private func sync<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
     private var isStopped: Bool { sync { stopped } }
@@ -172,7 +201,7 @@ final class LanSpeedServer: @unchecked Sendable {
         }
     }
 
-    func start(port: Int = LanSpeed.port) throws {
+    func start(port: Int = LanSpeed.port, idle: Int = 200) throws {
         let tcp = socket(AF_INET, SOCK_STREAM, 0), udp = socket(AF_INET, SOCK_DGRAM, 0)
         var on: Int32 = 1
         setsockopt(tcp, SOL_SOCKET, SO_REUSEADDR, &on, 4)
@@ -180,25 +209,27 @@ final class LanSpeedServer: @unchecked Sendable {
         let len = socklen_t(MemoryLayout<sockaddr_in>.size)
         guard LanSocket.with(&a, { bind(tcp, $0, len) }) == 0, listen(tcp, 16) == 0, LanSocket.with(&a, { bind(udp, $0, len) }) == 0 else {
             let busy = errno == EADDRINUSE; close(tcp); close(udp)
-            throw LanSpeed.Failure(busy ? "Порт \(port) уже занят: возможно, приём включён в другой копии программы" : "Не удалось открыть порт \(port)")
+            throw LanSpeed.Failure(busy ? "Порт \(port) уже занят: возможно, приём включён в другой копии программы или установлен агент" : "Не удалось открыть порт \(port)")
         }
         let l = LanSocket(tcp), u = LanSocket(udp)
         Thread.detachNewThread { [self] in
             while !isStopped {
-                guard l.wait(POLLIN, 200) else { continue }
+                guard l.wait(POLLIN, idle) else { continue }
                 var from = sockaddr_in(), n = len
                 let c = LanSocket.with(&from) { accept(l.fd, $0, &n) }
                 guard c >= 0 else { usleep(20_000); continue }
                 let s = LanSocket(c), ip = LanSocket.text(from)
                 guard LanSpeed.allowed(ip) else { continue }
-                Thread.detachNewThread { [self] in serve(s, ip) }
+                // Один замер держит до 9 соединений; лишние сразу закрываем, чтобы их нельзя было накопить.
+                guard sync({ if connections >= 32 { return false }; connections += 1; return true }) else { continue }
+                Thread.detachNewThread { [self] in serve(s, ip); sync { connections -= 1 } }
             }
         }
         Thread.detachNewThread { [self] in
             var buf = [UInt8](repeating: 0, count: 64)
-            let reply = Data("SATLAN1!\(port)|macOS|\(name)".utf8)
+            let reply = Data("SATLAN1!\(port)|\(system)|\(name)".utf8)
             while !isStopped {
-                guard u.wait(POLLIN, 200) else { continue }
+                guard u.wait(POLLIN, idle) else { continue }
                 var from = sockaddr_in(), n = len
                 let got = LanSocket.with(&from) { recvfrom(u.fd, &buf, 64, 0, $0, &n) }
                 guard got == 8, String(decoding: buf[0..<8], as: UTF8.self) == "SATLAN1?", LanSpeed.allowed(LanSocket.text(from)) else { continue }
@@ -211,6 +242,15 @@ final class LanSpeedServer: @unchecked Sendable {
         guard let l = s.line(5000) else { return }
         let p = l.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
         guard p.count == 5, p[0] == "SATLAN1", ["PING", "DOWN", "UP"].contains(p[1]), let ms = Int(p[3]), (0...30_000).contains(ms) else { return }
+        if !code.isEmpty {
+            let nonce = LanCode.nonce()
+            guard s.writeAll(Data("AUTH \(nonce)\n".utf8), 2000), let answer = s.line(5000) else { return }
+            guard LanCode.check(answer, code, nonce: nonce, op: p[1], session: p[2], ms: ms) else {
+                sync { st.denied += 1; st.deniedIp = ip }
+                usleep(1_000_000) // подбирать код перебором долго
+                _ = s.writeAll(Data("DENIED\n".utf8), 1000); return
+            }
+        }
         let ok: Bool = sync {
             if active > 0, session != p[2] || active >= 12 { return false }
             if session != p[2] { st.tests += 1 }
@@ -220,7 +260,7 @@ final class LanSpeedServer: @unchecked Sendable {
         }
         guard ok else { _ = s.writeAll(Data("BUSY\n".utf8), 1000); return }
         defer { sync { active -= 1; st.lastUsed = Date() } }
-        guard s.writeAll(Data("OK macOS|\(name)\n".utf8), 2000) else { return }
+        guard s.writeAll(Data("OK \(system)|\(name)\n".utf8), 2000) else { return }
         let t0 = LanSocket.now()
         switch p[1] {
         case "PING":
@@ -264,10 +304,11 @@ final class LanSpeedServer: @unchecked Sendable {
 final class LanSpeedClient: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false, error: String?
-    private let session = String(UInt64.random(in: 1...UInt64.max), radix: 36), name = LanSpeed.deviceName
+    private let session = String(UInt64.random(in: 1...UInt64.max), radix: 36), name = LanSpeed.deviceName, code: String
     private var addr = sockaddr_in()
 
     private func sync<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
+    init(code: String = "") { self.code = LanCode.clean(code) }
     func cancel() { sync { cancelled = true } }
     var isCancelled: Bool { sync { cancelled } }
     private func fail(_ t: String) { sync { if error == nil { error = t } } }
@@ -303,9 +344,17 @@ final class LanSpeedClient: @unchecked Sendable {
 
     /// Запрос и ответ «OK система|имя».
     private func hello(_ s: LanSocket, _ op: String, _ ms: Int) throws -> (String, String) {
-        guard s.writeAll(Data("SATLAN1 \(op) \(session) \(ms) \(name)\n".utf8), 3000), let r = s.line(5000) else {
+        guard s.writeAll(Data("SATLAN1 \(op) \(session) \(ms) \(name)\n".utf8), 3000), var r = s.line(5000) else {
             throw LanSpeed.Failure("Ответила не наша программа, или соединение оборвалось")
         }
+        if r.hasPrefix("AUTH ") {
+            if code.isEmpty { throw LanSpeed.Failure("Устройство защищено кодом. Введите код доступа, который показал агент при установке") }
+            guard s.writeAll(Data((LanCode.sign(code, nonce: String(r.dropFirst(5)), op: op, session: session, ms: ms) + "\n").utf8), 3000), let next = s.line(5000) else {
+                throw LanSpeed.Failure("Соединение прервалось при проверке кода")
+            }
+            r = next
+        }
+        if r == "DENIED" { throw LanSpeed.Failure("Неверный код доступа. Проверьте код, который показал агент при установке") }
         if r == "BUSY" { throw LanSpeed.Failure("Устройство занято другим замером, повторите чуть позже") }
         guard r.hasPrefix("OK ") else { throw LanSpeed.Failure("По этому адресу отвечает другая программа") }
         let p = r.dropFirst(3).split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map { LanSpeed.clean(String($0)) }
@@ -318,15 +367,24 @@ final class LanSpeedClient: @unchecked Sendable {
         return s.writeAll(Data([1]), 3000) && s.readAll(&b, 1, 3000) ? LanSocket.now() - t : nil
     }
 
-    /// Весь замер; вызывать не из главного потока.
-    func run(host: String, port: Int, ms: Int, update: @escaping (LanSpeed.Result) -> Void) throws -> LanSpeed.Result {
+    /// Отвечает ли устройство и подходит ли код, без замера.
+    func probe(host: String, port: Int) throws -> (system: String, name: String) {
+        try resolve(host, port)
+        return try hello(try open(), "PING", 0)
+    }
+
+    private func resolve(_ host: String, _ port: Int) throws {
         var hints = addrinfo(), res: UnsafeMutablePointer<addrinfo>?
         hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM
         guard getaddrinfo(host, nil, &hints, &res) == 0, let ai = res else { throw LanSpeed.Failure("Не удалось найти адрес «\(host)»") }
         addr = ai.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
         addr.sin_port = in_port_t(port).bigEndian
         freeaddrinfo(res)
+    }
 
+    /// Весь замер; вызывать не из главного потока.
+    func run(host: String, port: Int, ms: Int, update: @escaping (LanSpeed.Result) -> Void) throws -> LanSpeed.Result {
+        try resolve(host, port)
         var r = LanSpeed.Result()
         let probe = try open()
         (r.system, r.name) = try hello(probe, "PING", 0)

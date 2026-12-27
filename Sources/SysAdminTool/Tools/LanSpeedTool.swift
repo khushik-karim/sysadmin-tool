@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 final class LanSpeedModel: ObservableObject {
     @Published var host = UserDefaults.standard.string(forKey: "lanspeed.host") ?? ""
+    @Published var code = UserDefaults.standard.string(forKey: "lanspeed.code") ?? "" { didSet { UserDefaults.standard.set(code, forKey: "lanspeed.code") } }
     @Published var seconds = 10
     @Published private(set) var running = false
     @Published private(set) var searching = false
@@ -46,7 +47,7 @@ final class LanSpeedModel: ObservableObject {
         guard let (h, port) = Self.split(host) else { failed = true; status = "Найдите устройство или введите его адрес"; return }
         UserDefaults.standard.set(host, forKey: "lanspeed.host")
         target = host.trimmingCharacters(in: .whitespaces)
-        let c = LanSpeedClient(), ms = seconds * 1000
+        let c = LanSpeedClient(code: code), ms = seconds * 1000
         client = c; running = true; failed = false; result = LanSpeed.Result(); status = "Подключаюсь к \(target)…"
         Task {
             do {
@@ -140,6 +141,9 @@ struct LanSpeedView: View {
         HStack {
             TextField("Адрес второго устройства", text: $model.host)
                 .textFieldStyle(.roundedBorder).font(.body.monospaced()).onSubmit(model.start)
+            TextField("Код агента", text: $model.code)
+                .textFieldStyle(.roundedBorder).font(.body.monospaced()).frame(width: 120).onSubmit(model.start).disabled(model.running)
+                .help("Нужен, только если на втором устройстве стоит агент. Код показан при его установке")
             Button(action: model.search) { Label("Найти", systemImage: "magnifyingglass") }.disabled(model.searching || model.running)
             Picker("По", selection: $model.seconds) { ForEach([5, 10, 20], id: \.self) { Text("\($0) с").tag($0) } }.fixedSize().disabled(model.running)
             RunButton(isRunning: model.running, startTitle: "Начать замер", start: model.start, stop: model.stop)
@@ -150,7 +154,7 @@ struct LanSpeedView: View {
         if !model.peers.isEmpty {
             HStack {
                 ForEach(model.peers.prefix(5)) { p in
-                    Button { model.choose(p) } label: { Text("\(p.name) · \(p.ip)").lineLimit(1) }.disabled(model.running)
+                    Button { model.choose(p) } label: { Text("\(p.name) · \(p.ip)" + (p.system.hasSuffix("агент") ? " · агент" : "")).lineLimit(1) }.disabled(model.running)
                 }
             }
         }
@@ -177,7 +181,7 @@ struct LanSpeedView: View {
                 Label("передача", systemImage: "circle.fill").foregroundStyle(.purple)
             }.font(.caption)
         }
-        Text("Откройте этот инструмент на обоих устройствах (macOS, Windows или Android) и на одном включите приём, а на другом нажмите «Найти». Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Порт \(String(LanSpeed.port)), TCP и UDP: если спросит брандмауэр, разрешите.")
+        Text("Откройте этот инструмент на обоих устройствах (macOS, Windows или Android) и на одном включите приём, а на другом нажмите «Найти». На компьютер, где программа не нужна, можно поставить агента: он ждёт замеров всегда и пускает по коду. Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Порт \(String(LanSpeed.port)), TCP и UDP: если спросит брандмауэр, разрешите.")
             .font(.caption).foregroundStyle(.secondary)
     }
 

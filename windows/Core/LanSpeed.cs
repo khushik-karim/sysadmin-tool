@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace SysAdminTool.Core;
@@ -28,6 +29,8 @@ public sealed record LanResult
 /// TCP 47813, первая строка «SATLAN1 ОПЕРАЦИЯ сеанс мс имя», ответ «OK система|имя» или «BUSY».
 /// PING — эхо по байту; DOWN — данные отсюда заданное время; UP — данные сюда, обратно каждые 250 мс
 /// идут отметки (мс и байты, по 8 байт). Скорость всегда считает получатель: у отправителя её завышают буферы.
+/// Если у принимающей стороны задан код (агент), до «OK» она пишет «AUTH случайная_строка», а в ответ ждёт подпись
+/// HMAC-SHA256 этой строки и запроса: сам код по сети не идёт. Неверная подпись — «DENIED».
 /// Поиск: UDP на том же порту, «SATLAN1?» → «SATLAN1!порт|система|имя».
 /// </summary>
 public static class LanSpeed
@@ -119,6 +122,20 @@ public static class LanSpeed
     }
 }
 
+/// <summary>Код доступа агента: 10 знаков без похожих друг на друга букв и цифр. Регистр, пробелы и дефисы не важны.</summary>
+public static class LanCode
+{
+    public const int Minimum = 8;
+    public static string Make() => RandomNumberGenerator.GetString("23456789ABCDEFGHJKLMNPQRSTUVWXYZ", 10);
+    public static string Clean(string? s) => string.Concat((s ?? "").ToUpperInvariant().Where(char.IsAsciiLetterOrDigit));
+    public static string Pretty(string s) => s.Length == 10 ? $"{s[..5]}-{s[5..]}" : s;
+    public static string Nonce() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+    public static string Sign(string code, string nonce, string op, string session, int ms) =>
+        Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(Clean(code)), Encoding.UTF8.GetBytes($"SATLAN1|{nonce}|{op}|{session}|{ms}")));
+    public static bool Check(string answer, string code, string nonce, string op, string session, int ms) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(answer), Encoding.UTF8.GetBytes(Sign(code, nonce, op, session, ms)));
+}
+
 /// <summary>Неблокирующий сокет: все ожидания короткие, поэтому остановка срабатывает сразу.</summary>
 sealed class LanSocket : IDisposable
 {
@@ -198,9 +215,15 @@ sealed class LanSocket : IDisposable
 
 /// <summary>Принимающая сторона. Работает только пока её включил пользователь, пускает только адреса локальной сети,
 /// одновременно ведёт один замер, полученное сразу выбрасывает.</summary>
-public sealed class LanSpeedServer
+public sealed class LanSpeedServer(string code = "", bool agent = false)
 {
-    public sealed record State(string Peer, string Ip, double? Rate, int Tests, DateTime LastUsed);
+    /// <summary>Пустой код — пускать всех из локальной сети.</summary>
+    readonly string _code = LanCode.Clean(code);
+    /// <summary>Агент подписывается, чтобы в поиске его было видно.</summary>
+    readonly string _system = agent ? LanSpeed.SystemName + ", агент" : LanSpeed.SystemName;
+    int _connections, _denied;
+    string _deniedIp = "";
+    public sealed record State(string Peer, string Ip, double? Rate, int Tests, DateTime LastUsed, int Denied, string DeniedIp);
 
     readonly object _lock = new();
     readonly string _name = LanSpeed.DeviceName;
@@ -221,11 +244,11 @@ public sealed class LanSpeedServer
             var b = Interlocked.Read(ref _bytes); var ms = Stopwatch.GetElapsedTime(_seenAt).TotalMilliseconds;
             double? rate = _active > 0 && _op != "PING" && ms > 0 ? (b - _seenBytes) * 8 / ms / 1000 : null;
             _seenBytes = b; _seenAt = Stopwatch.GetTimestamp();
-            return new State(_active > 0 ? _peer : "", _ip, rate, _tests, _used);
+            return new State(_active > 0 ? _peer : "", _ip, rate, _tests, _used, _denied, _deniedIp);
         }
     }
 
-    public void Start(int port = LanSpeed.Port)
+    public void Start(int port = LanSpeed.Port, int idleMs = 200)
     {
         var tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -233,7 +256,7 @@ public sealed class LanSpeedServer
         catch (SocketException e)
         {
             tcp.Dispose(); udp.Dispose();
-            throw new LanSpeedException(e.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"Порт {port} уже занят: возможно, приём включён в другой копии программы" : $"Не удалось открыть порт {port}: {e.Message}");
+            throw new LanSpeedException(e.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"Порт {port} уже занят: возможно, приём включён в другой копии программы или установлен агент" : $"Не удалось открыть порт {port}: {e.Message}");
         }
         LanSocket.Go(() =>
         {
@@ -241,21 +264,29 @@ public sealed class LanSpeedServer
                 while (!_stopped)
                     try
                     {
-                        if (!tcp.Poll(200_000, SelectMode.SelectRead)) continue;
+                        if (!tcp.Poll(idleMs * 1000, SelectMode.SelectRead)) continue;
                         var c = tcp.Accept(); var a = ((IPEndPoint)c.RemoteEndPoint!).Address;
                         if (!LanSpeed.Allowed(a)) { c.Dispose(); continue; }
-                        LanSocket.Go(() => { try { using var s = new LanSocket(c); Serve(s, a.ToString()); } catch (Exception x) when (x is SocketException or ObjectDisposedException) { } });
+                        // Один замер держит до 9 соединений; лишние сразу закрываем, чтобы их нельзя было накопить.
+                        if (Volatile.Read(ref _connections) >= 32) { c.Dispose(); continue; }
+                        Interlocked.Increment(ref _connections);
+                        LanSocket.Go(() =>
+                        {
+                            try { using var s = new LanSocket(c); Serve(s, a.ToString()); }
+                            catch (Exception x) when (x is SocketException or ObjectDisposedException) { }
+                            finally { Interlocked.Decrement(ref _connections); }
+                        });
                     }
                     catch (SocketException) { Thread.Sleep(20); }
         });
         LanSocket.Go(() =>
         {
-            var buf = new byte[64]; var reply = Encoding.UTF8.GetBytes($"SATLAN1!{port}|{LanSpeed.SystemName}|{_name}");
+            var buf = new byte[64]; var reply = Encoding.UTF8.GetBytes($"SATLAN1!{port}|{_system}|{_name}");
             using (udp)
                 while (!_stopped)
                     try
                     {
-                        if (!udp.Poll(200_000, SelectMode.SelectRead)) continue;
+                        if (!udp.Poll(idleMs * 1000, SelectMode.SelectRead)) continue;
                         EndPoint from = new IPEndPoint(IPAddress.Any, 0);
                         var n = udp.ReceiveFrom(buf, ref from);
                         if (buf.AsSpan(0, n).SequenceEqual("SATLAN1?"u8) && LanSpeed.Allowed(((IPEndPoint)from).Address)) udp.SendTo(reply, from);
@@ -268,6 +299,17 @@ public sealed class LanSpeedServer
     {
         var p = s.Line(5000)?.Split(' ', 5);
         if (p is not { Length: 5 } || p[0] != "SATLAN1" || p[1] is not ("PING" or "DOWN" or "UP") || !int.TryParse(p[3], out var ms) || ms is < 0 or > 30_000) return;
+        if (_code.Length > 0)
+        {
+            var nonce = LanCode.Nonce();
+            if (!s.WriteLine("AUTH " + nonce) || s.Line(5000) is not { } answer) return;
+            if (!LanCode.Check(answer, _code, nonce, p[1], p[2], ms))
+            {
+                lock (_lock) { _denied++; _deniedIp = ip; }
+                Thread.Sleep(1000); // подбирать код перебором долго
+                s.WriteLine("DENIED"); return;
+            }
+        }
         bool ok;
         lock (_lock)
         {
@@ -282,7 +324,7 @@ public sealed class LanSpeedServer
         if (!ok) { s.WriteLine("BUSY"); return; }
         try
         {
-            if (!s.WriteLine($"OK {LanSpeed.SystemName}|{_name}")) return;
+            if (!s.WriteLine($"OK {_system}|{_name}")) return;
             var sw = Stopwatch.StartNew();
             if (p[1] == "PING")
             {
@@ -320,8 +362,9 @@ public sealed class LanSpeedServer
 }
 
 /// <summary>Сторона, которая запускает замер.</summary>
-public sealed class LanSpeedClient(CancellationToken ct)
+public sealed class LanSpeedClient(CancellationToken ct, string code = "")
 {
+    readonly string _code = LanCode.Clean(code);
     readonly string _session = Random.Shared.NextInt64(1, long.MaxValue).ToString("x"), _name = LanSpeed.DeviceName;
     IPEndPoint _addr = new(IPAddress.Loopback, LanSpeed.Port);
     volatile string? _error;
@@ -357,6 +400,13 @@ public sealed class LanSpeedClient(CancellationToken ct)
     (string System, string Name) Hello(LanSocket s, string op, int ms)
     {
         if (!s.WriteLine($"SATLAN1 {op} {_session} {ms} {_name}") || s.Line(5000) is not { } r) throw new LanSpeedException("Ответила не наша программа, или соединение оборвалось");
+        if (r.StartsWith("AUTH ", StringComparison.Ordinal))
+        {
+            if (_code.Length == 0) throw new LanSpeedException("Устройство защищено кодом. Введите код доступа, который показал агент при установке");
+            if (!s.WriteLine(LanCode.Sign(_code, r[5..], op, _session, ms)) || s.Line(5000) is not { } next) throw new LanSpeedException("Соединение прервалось при проверке кода");
+            r = next;
+        }
+        if (r == "DENIED") throw new LanSpeedException("Неверный код доступа. Проверьте код, который показал агент при установке");
         if (r == "BUSY") throw new LanSpeedException("Устройство занято другим замером, повторите чуть позже");
         if (!r.StartsWith("OK ", StringComparison.Ordinal)) throw new LanSpeedException("По этому адресу отвечает другая программа");
         var p = r[3..].Split('|', 2);
@@ -369,13 +419,26 @@ public sealed class LanSpeedClient(CancellationToken ct)
         return s.WriteAll(b, 3000) && s.ReadAll(b, 3000) ? Stopwatch.GetElapsedTime(t).TotalMilliseconds : null;
     }
 
-    /// <summary>Весь замер; вызывать не из потока окна.</summary>
-    public LanResult Run(string host, int port, int ms, Action<LanResult> update)
+    /// <summary>Отвечает ли устройство и подходит ли код, без замера.</summary>
+    public (string System, string Name) Probe(string host, int port)
+    {
+        Resolve(host, port);
+        using var s = Open();
+        return Hello(s, "PING", 0);
+    }
+
+    void Resolve(string host, int port)
     {
         IPAddress? ip;
         try { ip = IPAddress.TryParse(host, out var lit) ? lit : Dns.GetHostAddresses(host, AddressFamily.InterNetwork).FirstOrDefault(); } catch (SocketException) { ip = null; }
         if (ip is not { AddressFamily: AddressFamily.InterNetwork }) throw new LanSpeedException($"Не удалось найти адрес «{host}»");
         _addr = new IPEndPoint(ip, port);
+    }
+
+    /// <summary>Весь замер; вызывать не из потока окна.</summary>
+    public LanResult Run(string host, int port, int ms, Action<LanResult> update)
+    {
+        Resolve(host, port);
         var r = new LanResult();
         using var probe = Open();
         (r.System, r.Name) = Hello(probe, "PING", 0);

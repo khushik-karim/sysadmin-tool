@@ -15,6 +15,7 @@ public sealed class LanSpeedTool : ToolView
     static readonly IBrush DownColor = Ui.Accent, UpColor = Ui.Purple;
 
     readonly TextBox _host = Ui.Field("Адрес второго устройства", Prefs.String("lanspeed.host") ?? "");
+    readonly TextBox _code = Ui.Field("Код агента", Prefs.String("lanspeed.code") ?? "", 120);
     readonly Ui.RunButton _run;
     readonly Button _find;
     readonly TextBlock _status = Ui.Text("", 13, Ui.Secondary, wrap: true, select: true);
@@ -37,6 +38,9 @@ public sealed class LanSpeedTool : ToolView
     {
         _run = new Ui.RunButton("Начать замер", "Стоп", Start, () => _cts?.Cancel());
         _host.OnEnter(Start);
+        _code.OnEnter(Start);
+        _code.TextChanged += (_, _) => Prefs.SetString("lanspeed.code", _code.Text ?? "");
+        ToolTip.SetTip(_code, "Нужен, только если на втором устройстве стоит агент. Код показан при его установке");
         _find = Ui.Button("Найти", Find, MaterialIconKind.Magnify);
         // Приём не запоминается: после перезапуска программы он выключен.
         _receive = Ui.Check("Принимать замеры на этом устройстве", false, Receive);
@@ -50,11 +54,11 @@ public sealed class LanSpeedTool : ToolView
         var legend = Ui.H(16, Ui.Text("● приём", 12, DownColor), Ui.Text("● передача", 12, UpColor));
         _status.IsVisible = false;
         Content = Ui.Scroll(Ui.V(12, Ui.Card(null, recv),
-            Ui.Row(8, _host, _find, Ui.Combo(Seconds.Select(s => $"{s} с"), 1, i => _seconds = Seconds[i], 85), _run), _status, _peers,
+            Ui.Row(8, _host, _code, _find, Ui.Combo(Seconds.Select(s => $"{s} с"), 1, i => _seconds = Seconds[i], 85), _run), _status, _peers,
             Ui.Columns(12, Big("Приём", "оттуда сюда", MaterialIconKind.ArrowDownCircle, DownColor, _downValue), Big("Передача", "отсюда туда", MaterialIconKind.ArrowUpCircle, UpColor, _upValue)),
             Ui.Columns(8, _ping, _jitter, _loaded, _used), _notes,
             Ui.Card("Скорость во время замера, Мбит/с", _chart, legend),
-            Ui.Caption($"Откройте этот инструмент на обоих устройствах (macOS, Windows или Android) и на одном включите приём, а на другом нажмите «Найти». Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Порт {LanSpeed.Port}, TCP и UDP: если спросит брандмауэр, разрешите доступ в частных сетях.")));
+            Ui.Caption($"Откройте этот инструмент на обоих устройствах (macOS, Windows или Android) и на одном включите приём, а на другом нажмите «Найти». На компьютер, где программа не нужна, можно поставить агента: он ждёт замеров всегда и пускает по коду. Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Порт {LanSpeed.Port}, TCP и UDP: если спросит брандмауэр, разрешите доступ в частных сетях.")));
         Render();
     }
 
@@ -75,7 +79,7 @@ public sealed class LanSpeedTool : ToolView
         _peers.Children.Clear();
         foreach (var p in found.Take(8))
         {
-            var b = Ui.Button($"{p.Name} · {p.Ip}", () => { if (_cts == null) Choose(p); });
+            var b = Ui.Button($"{p.Name} · {p.Ip}{(p.System.EndsWith("агент", StringComparison.Ordinal) ? " · агент" : "")}", () => { if (_cts == null) Choose(p); });
             b.Margin = new Thickness(0, 0, 8, 6);
             _peers.Children.Add(b);
         }
@@ -98,13 +102,13 @@ public sealed class LanSpeedTool : ToolView
     {
         if (_cts != null) return;
         if (Split(_host.Text) is not { } a) { Status("Найдите устройство или введите его адрес", true); return; }
-        var cts = _cts = new CancellationTokenSource(); var ms = _seconds * 1000;
+        var cts = _cts = new CancellationTokenSource(); var ms = _seconds * 1000; var code = _code.Text ?? "";
         _target = _host.Text!.Trim(); Prefs.SetString("lanspeed.host", _target);
         _r = new LanResult(); _run.SetRunning(true); _find.IsEnabled = false; Render();
         Status($"Подключаюсь к {_target}…");
         try
         {
-            _r = await Task.Run(() => new LanSpeedClient(cts.Token).Run(a.Host, a.Port, ms, r => Dispatcher.UIThread.Post(() =>
+            _r = await Task.Run(() => new LanSpeedClient(cts.Token, code).Run(a.Host, a.Port, ms, r => Dispatcher.UIThread.Post(() =>
             {
                 if (_cts != cts) return;
                 _r = r; Render();

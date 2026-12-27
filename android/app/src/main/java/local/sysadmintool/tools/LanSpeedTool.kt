@@ -62,6 +62,8 @@ import java.util.concurrent.CancellationException
 class LanSpeedState(private val ctx: Context, private val scope: CoroutineScope) {
     private val prefs = Prefs(ctx)
     var host by mutableStateOf(prefs.string("lanspeed.host").orEmpty())
+    var code by mutableStateOf(prefs.string("lanspeed.code").orEmpty()); private set
+    fun changeCode(v: String) { code = v; prefs.setString("lanspeed.code", v) }
     var seconds by mutableStateOf(10)
     var running by mutableStateOf(false); private set
     var searching by mutableStateOf(false); private set
@@ -103,10 +105,10 @@ class LanSpeedState(private val ctx: Context, private val scope: CoroutineScope)
         if (running) return
         val a = split(host) ?: run { failed = true; status = "Найдите устройство или введите его адрес"; return }
         target = host.trim(); prefs.setString("lanspeed.host", target)
-        val ms = seconds * 1000
+        val ms = seconds * 1000; val key = code
         running = true; failed = false; result = LanResult(); status = "Подключаюсь к $target…"
         scope.launch {
-            val c = withContext(Dispatchers.IO) { LanSpeedClient(ctx) }
+            val c = withContext(Dispatchers.IO) { LanSpeedClient(ctx, key) }
             client = c
             if (!running) return@launch
             try {
@@ -183,6 +185,7 @@ fun LanSpeedScreen(s: LanSpeedState) {
             if (s.receiveText.isNotEmpty()) Text(s.receiveText, style = small, color = if (s.receiveFailed) MaterialTheme.colorScheme.error else muted)
         }
         HostField(s.host, { s.host = it }, "Адрес второго устройства", Modifier.fillMaxWidth()) { s.start() }
+        HostField(s.code, { s.changeCode(it) }, "Код агента (если он установлен)", Modifier.fillMaxWidth()) { s.start() }
         ChoiceRow("Длительность", listOf(5, 10, 20).map { it to "$it с" }, s.seconds) { s.seconds = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             RunButton(s.running, { s.start() }, { s.stop() }, "Начать замер")
@@ -190,7 +193,7 @@ fun LanSpeedScreen(s: LanSpeedState) {
         }
         if (s.status.isNotEmpty()) Text(s.status, style = small, color = if (s.failed) MaterialTheme.colorScheme.error else muted)
         s.peers.take(8).forEach { p ->
-            OutlinedButton({ s.choose(p) }, Modifier.fillMaxWidth(), enabled = !s.running) { Text("${p.name} · ${p.ip}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton({ s.choose(p) }, Modifier.fillMaxWidth(), enabled = !s.running) { Text("${p.name} · ${p.ip}" + if (p.system.endsWith("агент")) " · агент" else "", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         StatRow {
             Big("Приём", if (s.running && r?.phase == LanPhase.DOWN) r.live else r?.down, DownColor, Modifier.weight(1f))
@@ -214,7 +217,7 @@ fun LanSpeedScreen(s: LanSpeedState) {
                 Text("● передача", color = UpColor, style = MaterialTheme.typography.labelSmall)
             }
         }
-        Text("Откройте этот инструмент на обоих устройствах (macOS, Windows или Android) и на одном включите приём, а на другом нажмите «Найти». Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Не сворачивайте программу во время замера. Порт ${LanSpeed.PORT}, TCP и UDP.",
+        Text("Откройте этот инструмент на обоих устройствах (macOS, Windows или Android) и на одном включите приём, а на другом нажмите «Найти». На компьютер, где программа не нужна, можно поставить агента: он ждёт замеров всегда и пускает по коду. Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Не сворачивайте программу во время замера. Порт ${LanSpeed.PORT}, TCP и UDP.",
             style = small, color = muted)
     }
 }
