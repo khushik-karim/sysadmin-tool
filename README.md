@@ -124,9 +124,11 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/mac-digest.png" alt="Сводка в Telegram: каждый день в 09:00, в настройках мониторинга"></td>
+    <td><img src="docs/screenshots/mac-security.png" alt="Проверка безопасности: найденные проблемы по устройствам, уровень опасности и что исправить"></td>
   </tr>
   <tr>
     <td align="center">Сводка в Telegram</td>
+    <td align="center">Проверка безопасности</td>
   </tr>
 </table>
 
@@ -200,10 +202,12 @@
   <tr>
     <td><img src="docs/screenshots/android-configdiff.png" width="260" alt="Что изменилось в настройках роутера: добавленные и убранные строки"></td>
     <td><img src="docs/screenshots/android-digest.png" width="260" alt="Сводка в Telegram: каждый день в 09:00, в настройках мониторинга"></td>
+    <td><img src="docs/screenshots/android-security.png" width="260" alt="Проверка безопасности: найденные проблемы по устройствам, уровень опасности и что исправить"></td>
   </tr>
   <tr>
     <td align="center">Что изменилось в настройках</td>
     <td align="center">Сводка в Telegram</td>
+    <td align="center">Проверка безопасности</td>
   </tr>
 </table>
 
@@ -276,9 +280,11 @@
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/win-digest.png" width="400" alt="Сводка в Telegram: каждый день в 09:00, в настройках мониторинга"></td>
+    <td><img src="docs/screenshots/win-security.png" alt="Проверка безопасности: найденные проблемы по устройствам, уровень опасности и что исправить"></td>
   </tr>
   <tr>
     <td align="center">Сводка в Telegram</td>
+    <td align="center">Проверка безопасности</td>
   </tr>
 </table>
 
