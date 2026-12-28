@@ -12,7 +12,8 @@ object ConfigText {
     /** Строки, которые меняются сами: время выгрузки, размер, поправка часов. */
     private val volatile = Regex("^(# .* by RouterOS|Building configuration|Current configuration ?:|! Last configuration change at|! NVRAM config last updated|!Time:|ntp clock-period|## Last commit:|#conf_file_ver=)", RegexOption.IGNORE_CASE)
 
-    fun lines(s: String): List<String> = s.removeSuffix("\n").split('\n').filter { !volatile.containsMatchIn(it) }
+    fun lines(s: String): List<String> = s.removeSuffix("\n").split('\n').filter { !isVolatile(it) }
+    fun isVolatile(s: String) = volatile.containsMatchIn(s)
 
     private val refusal = Regex("^\\s*(% ?(invalid|unknown|incomplete|ambiguous|authorization|unrecognized)|bad command|syntax error|expected |error:|unknown action|command fail|.*(command )?not found$|.*permission denied)", RegexOption.IGNORE_CASE)
     private val pager = Regex("^-+ ?\\(?more.*-+$", RegexOption.IGNORE_CASE)

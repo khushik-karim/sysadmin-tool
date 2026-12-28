@@ -5,10 +5,24 @@ struct ConfigView: View {
     @ObservedObject private var w = ConfigWatch.shared
     @State private var selection: UUID?
     @State private var version: ConfigWatch.Version?
-    @State private var whole = false
+    /// 0 — изменения, 1 — целиком, 2 — сравнение с другим устройством.
+    @State private var mode = 0
+    @State private var other: UUID?
+    @State private var note = ""
+    @State private var query = ""
+    @AppStorage("configs.word") private var word = false
+    @State private var hits: [Hit] = []
+    /// Открыта найденная строка: результаты ждут под кнопкой «К результатам».
+    @State private var opened = false
+    @State private var target: Int?
     @State private var editing: ConfigWatch.Device?
     @State private var removing: ConfigWatch.Device?
     @State private var lines: [ConfigText.Line] = []
+
+    struct Hit: Identifiable { var device: ConfigWatch.Device, entry: ConfigSearch.Entry; let id = UUID() }
+    private struct Search: Equatable { var q: String, word: Bool, versions: [UUID: [ConfigWatch.Version]] }
+    static let maxHits = 500
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private var current: ConfigWatch.Device? { w.devices.first { $0.id == selection } }
 
@@ -23,13 +37,17 @@ struct ConfigView: View {
                 }
                 .fixedSize()
                 Spacer(minLength: 0)
+                if !w.devices.isEmpty {
+                    TextField("Найти во всех настройках", text: $query).textFieldStyle(.roundedBorder).frame(minWidth: 130, maxWidth: 230)
+                    Toggle("Слово целиком", isOn: $word).help("Только целые слова и адреса: 192.168.1.1 не найдёт 192.168.1.10")
+                }
             }
             if w.devices.isEmpty {
                 ContentUnavailableView("Устройств пока нет", systemImage: "doc.on.doc", description: Text("Добавьте роутер или коммутатор с включённым SSH. Лучше завести на нём отдельного пользователя только с правом чтения."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 table.frame(minHeight: 120, idealHeight: 170, maxHeight: 230)
-                history.frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group { if searching, !opened { results } else { history } }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Text("Копии и пароли хранятся только на этом Mac, в файлах вашей учётной записи, и в «Резервную копию» не входят. В настройках бывают пароли: не пересылайте их без проверки.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -39,14 +57,17 @@ struct ConfigView: View {
             Button("Удалить", role: .destructive) { if let d = removing { w.remove(d) }; removing = nil }
         } message: { Text("Сохранённых версий: \(removing.map { w.versions[$0.id]?.count ?? 0 } ?? 0). Вернуть их будет нельзя.") }
         .onAppear { if current == nil { selection = w.devices.first?.id }; pick() }
-        .onChange(of: selection) { version = nil; pick() }
+        .onChange(of: selection) { version = nil; if !partners.contains(where: { $0.id == other }) { other = nil }; pick() }
+        .onChange(of: other) { show() }
+        .onChange(of: query) { opened = false; target = nil }
+        .task(id: Search(q: query, word: word, versions: w.versions)) { await search() }
         .onChange(of: w.versions) { old, new in
             // Смотрели последнюю версию — показываем и новую; выбранную старую не сбиваем.
             if let id = selection, version == old[id]?.first { version = new[id]?.first }
             pick()
         }
         .onChange(of: version) { show() }
-        .onChange(of: whole) { show() }
+        .onChange(of: mode) { target = nil; show() }
     }
 
     private func pick() {
@@ -55,10 +76,59 @@ struct ConfigView: View {
         show()
     }
 
+    /// С кем можно сравнить: тот же тип и есть копия.
+    private var partners: [ConfigWatch.Device] {
+        guard let c = current else { return [] }
+        return w.devices.filter { $0.id != c.id && $0.kind == c.kind && !(w.versions[$0.id] ?? []).isEmpty }
+    }
+
+    private func search() async {
+        guard searching else { hits = []; return }
+        try? await Task.sleep(for: .milliseconds(250))
+        if Task.isCancelled { return }
+        let q = query, word = word, list = w.devices.compactMap { d in w.versions[d.id]?.first.map { (d, w.text($0)) } }
+        let r = await Task.detached { list.map { d, t in (d, ConfigSearch.find(q, word: word, in: ConfigSearch.entries(ConfigSearch.kind(d.kind.rawValue, t), t))) } }.value
+        if !Task.isCancelled { hits = r.flatMap { d, l in l.map { Hit(device: d, entry: $0) } } }
+    }
+
+    private func open(_ h: Hit) {
+        opened = true; selection = h.device.id; version = w.versions[h.device.id]?.first; mode = 1
+        // Режим мог смениться и сбросить отметку: ставим её после.
+        Task { target = h.entry.n }
+    }
+
+    private var results: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(hits.isEmpty ? "Ничего не найдено" : "Найдено строк: \(hits.count), устройств: \(Set(hits.map(\.device.id)).count)" + (hits.count > Self.maxHits ? ", показаны первые \(Self.maxHits)" : "")).foregroundStyle(.secondary)
+            List(hits.prefix(Self.maxHits)) { h in
+                Button { open(h) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(h.device.title).fontWeight(.medium).lineLimit(1).frame(width: 150, alignment: .leading)
+                        Text("\(h.entry.n)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
+                        VStack(alignment: .leading, spacing: 1) {
+                            if !h.entry.section.isEmpty { Text(h.entry.section).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            Text(h.entry.text).font(.system(.callout, design: .monospaced)).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Открыть настройки на этой строке")
+            }.clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
     private func show() {
+        note = ""
         guard let v = version, let id = selection else { lines = []; return }
+        if mode == 2 {
+            guard let c = current, let o = partners.first(where: { $0.id == other }), let ov = w.versions[o.id]?.first else { lines = []; return }
+            let a = w.text(v), b = w.text(ov), k = ConfigSearch.kind(c.kind.rawValue, a)
+            let r = ConfigSearch.compare(ConfigSearch.entries(k, a), ConfigSearch.entries(k, b))
+            lines = r.lines
+            note = lines.isEmpty ? "Настройки одинаковые" : "Одинаково: \(r.same) · − только здесь: \(r.onlyA) · + только у «\(o.title)»: \(r.onlyB)"
+            return
+        }
         let new = w.text(v)
-        if whole { lines = new.split(separator: "\n", omittingEmptySubsequences: false).map { .init(kind: .same, text: String($0)) } }
+        if mode == 1 { lines = new.split(separator: "\n", omittingEmptySubsequences: false).map { .init(kind: .same, text: String($0)) } }
         else if let p = w.previous(v, of: id) { lines = ConfigText.hunks(ConfigText.diff(ConfigText.lines(w.text(p)), ConfigText.lines(new))) }
         else { lines = [] }
     }
@@ -111,23 +181,31 @@ struct ConfigView: View {
             .frame(width: 160).clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Picker("", selection: $whole) { Text("Изменения").tag(false); Text("Целиком").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                    Text(summary).foregroundStyle(.secondary).lineLimit(1)
+                    if searching { Button { opened = false } label: { Label("К результатам", systemImage: "chevron.left") } }
+                    Picker("", selection: $mode) { Text("Изменения").tag(0); Text("Целиком").tag(1); Text("С другим").tag(2) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    if mode == 2, !partners.isEmpty {
+                        Picker("", selection: $other) { Text("Выберите устройство").tag(UUID?.none); ForEach(partners) { Text($0.title).tag(UUID?.some($0.id)) } }.labelsHidden().frame(maxWidth: 190)
+                    }
+                    if mode != 2 { Text(summary).foregroundStyle(.secondary).lineLimit(1).help(summary) }
                     Spacer()
                     Button("Скопировать") { if let v = version { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(w.text(v), forType: .string) } }.disabled(version == nil)
                     Button("Сохранить…") { export() }.disabled(version == nil)
                 }
-                ScrollView([.vertical, .horizontal]) {
+                if mode == 2 { Text(summary).foregroundStyle(.secondary) }
+                ScrollViewReader { proxy in ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                        ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                             Text((l.kind == .add ? "+ " : l.kind == .del ? "− " : l.kind == .gap ? "" : "  ") + l.text)
                                 .font(.system(.callout, design: .monospaced)).foregroundStyle(l.kind == .add ? .green : l.kind == .del ? .red : l.kind == .gap ? .secondary : .primary)
                                 .fixedSize().textSelection(.enabled)
+                                .background(target == i + 1 ? Color.accentColor.opacity(0.35) : .clear)
                         }
                     }
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .defaultScrollAnchor(.topLeading)
+                .onChange(of: target, initial: true) { if let t = target { Task { try? await Task.sleep(for: .milliseconds(80)); proxy.scrollTo(t - 1, anchor: UnitPoint(x: 0, y: 0.4)) } } }
+                }
                 .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.4)))
             }
         }
@@ -135,7 +213,8 @@ struct ConfigView: View {
 
     private var summary: String {
         guard let v = version, let id = selection else { return "Копий пока нет" }
-        if whole { return "Строк: \(lines.count)" }
+        if mode == 2 { return partners.isEmpty ? "Нужно второе устройство того же типа со снятой копией" : other == nil ? "" : note }
+        if mode == 1 { return "Строк: \(lines.count)" }
         guard w.previous(v, of: id) != nil else { return "Первая копия, сравнивать не с чем" }
         let c = ConfigText.counts(lines)
         return "Добавлено: \(c.add), убрано: \(c.del)"

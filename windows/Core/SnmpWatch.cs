@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace SysAdminTool.Core;
 
 /// <summary>Опрос устройства для слежения. Блокирует поток: вызывать не из интерфейса и по одному.</summary>
-public sealed class SnmpProbe(string host, int port, string community, bool v2)
+public sealed class SnmpProbe(string host, int port, string community, bool v2, SnmpV3? v3 = null)
 {
     public sealed record Port(string Name, bool Up, double? Load, ulong Errors);
     public sealed class Reading { public DateTime Time = DateTime.Now; public string Name = ""; public double? Cpu; public List<SnmpSensor> Sensors = []; public List<Port> Ports = []; }
@@ -19,7 +19,7 @@ public sealed class SnmpProbe(string host, int port, string community, bool v2)
             if (_dev == null)
             {
                 var a = Validator.ResolveAsync(host).GetAwaiter().GetResult() ?? throw new SnmpException($"Не удалось найти адрес узла {host}");
-                _client = new SnmpClient(a, port, community, v2, CancellationToken.None);
+                _client = new SnmpClient(a, port, community, v2, CancellationToken.None, v3);
                 _dev = new SnmpDevice(_client);
             }
             if (_ports.Count == 0) _ports = _dev.Ports();
@@ -69,6 +69,8 @@ public static class SnmpWatch
         /// <summary>Community; в файле настроек зашифровано ключом учётной записи Windows.</summary>
         public string Secured = "";
         public bool V2 = true, On = true;
+        /// <summary>Есть — опрос по SNMPv3.</summary>
+        public SnmpV3? V3;
         /// <summary>Пороги; 0 — не следить.</summary>
         public int Load = 80, Errors = 100, Temp = 70, Cpu = 90;
         /// <summary>Порты, за которыми не следим, через запятую.</summary>
@@ -136,6 +138,7 @@ public static class SnmpWatch
     {
         d.Host = d.Host.Trim(); d.Name = LanSpeed.Clean(d.Name); if (d.Skip.Length > 500) d.Skip = d.Skip[..500];
         if (d.Community.Length == 0) d.Community = "public";
+        if (d.V3 != null) { d.V3.User = d.V3.User.Trim(); if (d.V3.Problem is { } e) return e; }
         if (Split(d.Host) == null) return "Проверьте адрес: например, 192.168.1.1";
         if (List.Any(x => x.Host == d.Host && x != old)) return "Устройство с таким адресом уже есть в списке";
         if (d.Load is < 0 or > 100 || d.Cpu is < 0 or > 100 || d.Temp is < 0 or > 150 || d.Errors is < 0 or > 1_000_000) return "Проверьте пороги: проценты от 0 до 100, температура до 150 °C";
@@ -215,7 +218,7 @@ public static class SnmpWatch
         Changed?.Invoke();
         try
         {
-            if (!Probes.TryGetValue(d.Id, out var p)) Probes[d.Id] = p = new SnmpProbe(h.Host, h.Port, d.Community, d.V2);
+            if (!Probes.TryGetValue(d.Id, out var p)) Probes[d.Id] = p = new SnmpProbe(h.Host, h.Port, d.Community, d.V2, d.V3);
             var (r, error) = await Task.Run<(SnmpProbe.Reading?, string?)>(() =>
             {
                 try { return (p.Round(), null); }

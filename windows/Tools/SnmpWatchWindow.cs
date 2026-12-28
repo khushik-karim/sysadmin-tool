@@ -25,7 +25,7 @@ public sealed class SnmpWatchWindow : Window
         var scroll = Ui.Scroll(_rows); scroll.MaxHeight = 420; scroll.MinHeight = 140;
         var done = Ui.Button("Готово", Close, accent: true); done.HorizontalAlignment = HorizontalAlignment.Right;
         Content = Ui.V(12, Ui.Row(8, head, label, every, Ui.Button("Добавить", () => Edit(null, _draft()), MaterialIconKind.Plus)), scroll,
-            Ui.Caption("Опрос идёт, пока программа открыта или работает в фоне. О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список и community хранятся только на этом компьютере."), done)
+            Ui.Caption("Опрос идёт, пока программа открыта или работает в фоне. О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список, community и пароли SNMPv3 хранятся только на этом компьютере."), done)
             .Also(v => v.Margin = new Thickness(18));
         SnmpWatch.Changed += Render;
         Closed += (_, _) => SnmpWatch.Changed -= Render;
@@ -92,7 +92,10 @@ public sealed class SnmpWatchWindow : Window
         var w = Dialog("Устройство", 460);
         TextBox name = Ui.Field("Коммутатор, 2 этаж", d.Name, mono: false), host = Ui.Field("192.168.1.1", d.Host), comm = Ui.Field("public", d.Community), skip = Ui.Field("ether5, wlan1", d.Skip);
         TextBox load = Ui.Field("0", $"{d.Load}"), errors = Ui.Field("0", $"{d.Errors}"), temp = Ui.Field("0", $"{d.Temp}"), cpu = Ui.Field("0", $"{d.Cpu}");
-        var v2 = Ui.Combo(["v2c", "v1"], d.V2 ? 0 : 1, _ => { }, 100);
+        var v3 = new SnmpV3Fields(d.V3 ?? new());
+        Control? commLine = null, v3Lines = null;
+        void ShowVersion(int i) { if (commLine == null || v3Lines == null) return; commLine.IsVisible = i != 0; v3Lines.IsVisible = i == 0; }
+        var version = Ui.Combo(["v3", "v2c", "v1"], d.V3 != null ? 0 : d.V2 ? 1 : 2, ShowVersion, 100);
         var on = Ui.Check("Следить", d.On, _ => { });
         var error = Ui.Text("", 13, Ui.Red, wrap: true); error.IsVisible = false;
         static int Num(TextBox t) => string.IsNullOrWhiteSpace(t.Text) ? 0 : int.TryParse(t.Text.Trim(), out var n) ? n : -1;
@@ -100,16 +103,17 @@ public sealed class SnmpWatchWindow : Window
         {
             var e = SnmpWatch.Save(old, new SnmpWatch.Device
             {
-                Name = name.Text ?? "", Host = host.Text ?? "", Community = comm.Text ?? "", V2 = v2.SelectedIndex == 0, On = on.IsChecked == true,
+                Name = name.Text ?? "", Host = host.Text ?? "", Community = comm.Text ?? "", V2 = version.SelectedIndex != 2, V3 = version.SelectedIndex == 0 ? v3.Value : null, On = on.IsChecked == true,
                 Load = Num(load), Errors = Num(errors), Temp = Num(temp), Cpu = Num(cpu), Skip = skip.Text ?? "",
             });
             if (e == null) { w.Close(); return; }
             error.Text = e; error.IsVisible = true;
         }
-        foreach (var f in new[] { name, host, comm, skip, load, errors, temp, cpu }) f.OnEnter(Ok);
+        foreach (var f in new[] { name, host, comm, skip, load, errors, temp, cpu }.Concat(v3.Inputs)) f.OnEnter(Ok);
         static Control Line(string key, Control c) => new Grid { ColumnDefinitions = new("170,*"), Children = { Ui.Text(key, 13, Ui.Secondary).Also(t => t.VerticalAlignment = VerticalAlignment.Center), c.Also(x => Grid.SetColumn(x, 1)) } };
+        commLine = Line("Community", comm); v3Lines = v3.Column(Line); ShowVersion(version.SelectedIndex);
         var buttons = Ui.H(8, Ui.Button("Отмена", w.Close), Ui.Button("Сохранить", Ok, accent: true)); buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        w.Content = Ui.V(8, Line("Имя", name), Line("Адрес", host), Line("Community", comm), Line("Версия", v2), on,
+        w.Content = Ui.V(8, Line("Имя", name), Line("Адрес", host), Line("Версия", version), commLine, v3Lines, on,
             Line("Загрузка порта, %", load), Line("Ошибок на порту за час", errors), Line("Температура, °C", temp), Line("Процессор, %", cpu), Line("Кроме портов", skip),
             Ui.Caption("Сообщим, когда значение дойдёт до порога. 0 — не следить. На быстрых портах старых устройств без 64-битных счётчиков загрузку измерить нельзя."), error, buttons)
             .Also(v => v.Margin = new Thickness(18));

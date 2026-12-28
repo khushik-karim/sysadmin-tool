@@ -22,9 +22,11 @@ public static class ConfigText
     {
         var l = s.Split('\n').ToList();
         if (l[^1].Length == 0) l.RemoveAt(l.Count - 1);
-        l.RemoveAll(x => Volatile.IsMatch(x));
+        l.RemoveAll(IsVolatile);
         return l;
     }
+
+    public static bool IsVolatile(string s) => Volatile.IsMatch(s);
 
     static readonly Regex Refusal = new(@"\A\s*(% ?(invalid|unknown|incomplete|ambiguous|authorization|unrecognized)|bad command|syntax error|expected |error:|unknown action|command fail|.*(command )?not found\z|.*permission denied)", Opt);
 

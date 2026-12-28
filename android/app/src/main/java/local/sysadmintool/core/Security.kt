@@ -11,7 +11,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 /** Замечание проверки безопасности. Уровни: 2 — опасно, 1 — внимание, 0 — к сведению. */
-data class SecurityFinding(val level: Int, val title: String, val detail: String, val advice: String)
+/** key — постоянное имя: по нему сравнивают с прошлой проверкой и скрывают. «c:» — настройки, остальное — сеть. */
+data class SecurityFinding(val level: Int, val title: String, val detail: String, val advice: String, val key: String = "")
 
 /** Правила общие для трёх систем: Resources/security/security.json. */
 class SecurityRules(json: String) {
@@ -136,7 +137,7 @@ object SecurityConfig {
                 detail = hits.take(3).joinToString("\n") { h -> val s = rules.mask.replace(h.text, "$1 •••"); "строка ${h.n}: " + if (s.length > 160) s.take(160) + "…" else s } +
                     if (hits.size > 3) "\nи ещё строк: ${hits.size - 3}" else ""
             }
-            SecurityFinding(r.level, r.title, detail, r.advice)
+            SecurityFinding(r.level, r.title, detail, r.advice, "c:${r.id}")
         }
     }
 }
@@ -207,16 +208,16 @@ object SecurityProbe {
     suspend fun check(host: String, p: SecurityRules.Port): SecurityFinding? = withContext(Dispatchers.IO) {
         if (!open(host, p.port)) return@withContext null
         val at = "порт ${p.port}"
-        if (p.expect != null && p.hit != null && p.expect.containsMatchIn(talk(host, p.port, p.send) { p.expect.containsMatchIn(it) })) SecurityFinding(p.hit.level, p.hit.title, at, p.hit.advice)
-        else p.level?.let { SecurityFinding(it, p.title, at, p.advice) }
+        if (p.expect != null && p.hit != null && p.expect.containsMatchIn(talk(host, p.port, p.send) { p.expect.containsMatchIn(it) })) SecurityFinding(p.hit.level, p.hit.title, at, p.hit.advice, "p:${p.port}!")
+        else p.level?.let { SecurityFinding(it, p.title, at, p.advice, "p:${p.port}") }
     }
 
     suspend fun check(host: String, w: SecurityRules.Web, port: Int): SecurityFinding? = withContext(Dispatchers.IO) {
-        if (open(host, port) && login(host, port)) SecurityFinding(w.level, w.title, "http://$host" + if (port == 80) "" else ":$port", w.advice) else null
+        if (open(host, port) && login(host, port)) SecurityFinding(w.level, w.title, "http://$host" + if (port == 80) "" else ":$port", w.advice, "w:$port") else null
     }
 
     suspend fun check(host: String, s: SecurityRules.Snmp): SecurityFinding? = withContext(Dispatchers.IO) {
         val first = snmp(host, s.community)?.lineSequence()?.first() ?: return@withContext null
-        SecurityFinding(s.level, s.title, "порт 161" + if (first.isNotEmpty()) ", ответ: ${first.take(80)}" else "", s.advice)
+        SecurityFinding(s.level, s.title, "порт 161" + if (first.isNotEmpty()) ", ответ: ${first.take(80)}" else "", s.advice, "s:${s.community}")
     }
 }

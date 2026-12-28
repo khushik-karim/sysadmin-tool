@@ -21,16 +21,34 @@ public sealed class ConfigTool : ToolView
     readonly TextBlock _summary = Ui.Text("", 13, Ui.Secondary);
     readonly Button _copy, _save;
     readonly Grid _history;
-    string? _device;
+    readonly TextBox _query = Ui.Field("Найти во всех настройках", mono: false).Also(t => t.Width = 215);
+    readonly CheckBox _word;
+    readonly ComboBox _modes, _partner = new() { Width = 170 };
+    readonly Button _back;
+    readonly TextBlock _found = Ui.Text("", 13, Ui.Secondary);
+    readonly ListBox _hits = new() { Background = Ui.CardBg, CornerRadius = new CornerRadius(8) };
+    readonly DockPanel _results;
+    string? _device, _other;
     ConfigWatch.Version? _version;
-    bool _whole, _filling;
+    /// <summary>0 — изменения, 1 — целиком, 2 — сравнение с другим устройством.</summary>
+    int _mode;
+    /// <summary>_opened — открыта найденная строка: результаты ждут под кнопкой «К результатам».</summary>
+    bool _filling, _opened;
+    CancellationTokenSource? _search;
+    List<ConfigWatch.Device> _partners = [];
+    sealed record Hit(ConfigWatch.Device Device, ConfigSearch.Entry Entry);
+    public const int MaxHits = 500;
+    bool Searching => !string.IsNullOrWhiteSpace(_query.Text);
 
     public ConfigTool()
     {
+        _word = Ui.Check("Слово целиком", Prefs.Bool("configs.word"), v => { Prefs.SetBool("configs.word", v); _ = Search(0); });
+        ToolTip.SetTip(_word, "Только целые слова и адреса: 192.168.1.1 не найдёт 192.168.1.10");
+        _query.TextChanged += (_, _) => { _opened = false; _ = Search(250); };
         _all = Ui.Button("Снять все сейчас", () => _ = ConfigWatch.CheckAll(), MaterialIconKind.Download, accent: true);
         var every = Ui.Combo(ConfigWatch.Schedules.Select(ConfigWatch.Title), Array.IndexOf(ConfigWatch.Schedules, ConfigWatch.Every), i => ConfigWatch.Every = ConfigWatch.Schedules[i], 165);
         var label = Ui.Text("Снимать"); label.VerticalAlignment = VerticalAlignment.Center;
-        var top = Ui.H(8, Ui.Button("Добавить", () => Edit(null), MaterialIconKind.Plus), _all, label, every);
+        var top = Ui.H(8, Ui.Button("Добавить", () => Edit(null), MaterialIconKind.Plus), _all, label, every, _query, _word);
         top.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(top, Dock.Top);
         var hint = Ui.Caption("Копии хранятся только на этом компьютере, в папке вашей учётной записи; пароли зашифрованы ключом Windows. В «Резервную копию» они не входят. В настройках бывают пароли: не пересылайте их без проверки.");
@@ -49,17 +67,37 @@ public sealed class ConfigTool : ToolView
         ScrollViewer.SetHorizontalScrollBarVisibility(_lines, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         _copy = Ui.CopyButton(() => _version is { } v ? ConfigWatch.Text(v) : "");
         _save = Ui.Button("Сохранить…", SaveFile);
-        var mode = Ui.Combo(["Изменения", "Целиком"], 0, i => { _whole = i == 1; Show(); }, 125);
-        _summary.VerticalAlignment = VerticalAlignment.Center;
-        var bar = Ui.Row(8, _summary, mode, _copy, _save);
+        _modes = Ui.Combo(["Изменения", "Целиком", "С другим"], 0, i => { _mode = i; Show(); }, 125);
+        _partner.PlaceholderText = "Выберите устройство";
+        _partner.SelectionChanged += (_, _) => { if (!_filling && _partner.SelectedIndex >= 0) { _other = _partners[_partner.SelectedIndex].Id; Show(); } };
+        _back = Ui.Button("К результатам", () => { _opened = false; Panes(); }, MaterialIconKind.ChevronLeft);
+        _summary.VerticalAlignment = VerticalAlignment.Center; _summary.TextTrimming = TextTrimming.CharacterEllipsis;
+        var bar = Ui.Row(8, _summary, _back, _partner, _modes, _copy, _save);
         bar.Margin = new Thickness(0, 0, 0, 8);
         DockPanel.SetDock(bar, Dock.Top);
         var right = new DockPanel { Children = { bar, _lines } };
         Grid.SetColumn(right, 1);
         _history = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12, Margin = new Thickness(0, 12, 0, 0), Children = { _versions, right } };
         Grid.SetRow(_history, 1);
-        Content = new DockPanel { Children = { top, hint, new Grid { RowDefinitions = new("2*,3*"), Children = { _table, _history } } } };
-        ConfigWatch.Changed += Render;
+        _hits.ItemTemplate = new FuncDataTemplate<Hit>((h, _) =>
+        {
+            if (h == null) return null;
+            var text = Ui.Text(h.Entry.Text, 12.5); text.FontFamily = Ui.Mono; text.TextTrimming = TextTrimming.CharacterEllipsis;
+            var where = Ui.Text(h.Entry.Section, 11.5, Ui.Secondary); where.TextTrimming = TextTrimming.CharacterEllipsis; where.IsVisible = h.Entry.Section.Length > 0;
+            var name = Ui.Text(h.Device.Title, 13); name.TextTrimming = TextTrimming.CharacterEllipsis;
+            var n = Ui.Text($"{h.Entry.N}", 12.5, Ui.Secondary); n.HorizontalAlignment = HorizontalAlignment.Right;
+            var g = new Grid { ColumnDefinitions = new("150,46,*"), ColumnSpacing = 10 };
+            Control[] cells = [name, n, Ui.V(1, where, text)];
+            for (var i = 0; i < cells.Length; i++) { Grid.SetColumn(cells[i], i); g.Children.Add(cells[i]); }
+            return g;
+        });
+        _hits.Styles.Add(new Style(x => x.OfType<ListBoxItem>()) { Setters = { new Setter(PaddingProperty, new Thickness(10, 4)), new Setter(MinHeightProperty, 0.0) } });
+        _hits.SelectionChanged += (_, _) => { if (_hits.SelectedItem is Hit h) { _hits.SelectedItem = null; Go(h); } };
+        _found.Margin = new Thickness(0, 0, 0, 8); DockPanel.SetDock(_found, Dock.Top);
+        _results = new DockPanel { Margin = new Thickness(0, 12, 0, 0), Children = { _found, _hits } };
+        Grid.SetRow(_results, 1);
+        Content = new DockPanel { Children = { top, hint, new Grid { RowDefinitions = new("2*,3*"), Children = { _table, _history, _results } } } };
+        ConfigWatch.Changed += () => { Render(); if (Searching) _ = Search(0); };
         Render();
     }
 
@@ -69,7 +107,8 @@ public sealed class ConfigTool : ToolView
     {
         if (!ConfigWatch.List.Any(d => d.Id == _device)) { _device = ConfigWatch.List.FirstOrDefault()?.Id; _version = null; }
         _all.IsEnabled = ConfigWatch.List.Count > 0 && !ConfigWatch.AnyBusy;
-        _history.IsVisible = ConfigWatch.List.Count > 0;
+        _query.IsVisible = _word.IsVisible = ConfigWatch.List.Count > 0;
+        Panes();
         _table.SetRows(ConfigWatch.List.ToList().Select(d =>
         {
             Button Act(MaterialIconKind k, string tip, Action a)
@@ -95,6 +134,40 @@ public sealed class ConfigTool : ToolView
         Show();
     }
 
+    void Panes()
+    {
+        var results = Searching && !_opened;
+        _results.IsVisible = results && ConfigWatch.List.Count > 0; _history.IsVisible = !results && ConfigWatch.List.Count > 0; _back.IsVisible = Searching;
+    }
+
+    async Task Search(int delay)
+    {
+        _search?.Cancel(); var cts = _search = new CancellationTokenSource();
+        Panes();
+        if (!Searching) { _hits.ItemsSource = null; return; }
+        try
+        {
+            await Task.Delay(delay, cts.Token);
+            string q = _query.Text!; var word = _word.IsChecked == true;
+            var list = ConfigWatch.List.Select(d => (d, v: ConfigWatch.Versions(d.Id).FirstOrDefault())).Where(x => x.v != null).ToList();
+            var hits = await Task.Run(() => list.SelectMany(x => { var t = ConfigWatch.Text(x.v!); return ConfigSearch.Find(q, word, ConfigSearch.Entries(ConfigSearch.Kind(x.d.Kind.Id, t), t)).Select(e => new Hit(x.d, e)); }).ToList());
+            if (cts.IsCancellationRequested) return;
+            _hits.ItemsSource = hits.Take(MaxHits).ToList();
+            _found.Text = hits.Count == 0 ? "Ничего не найдено" : $"Найдено строк: {hits.Count}, устройств: {hits.Select(h => h.Device.Id).Distinct().Count()}" + (hits.Count > MaxHits ? $", показаны первые {MaxHits}" : "");
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    void Go(Hit h)
+    {
+        _opened = true; _device = h.Device.Id; _version = null;
+        _modes.SelectedIndex = 1;
+        Render();
+        var i = h.Entry.N - 1;
+        // Список сначала должен получить размер, иначе прокрутка не сработает.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (i >= _lines.ItemCount) return; _lines.SelectedIndex = i; _lines.ScrollIntoView(Math.Min(i + 6, _lines.ItemCount - 1)); _lines.ScrollIntoView(i); }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
     static Control State(ConfigWatch.Device d)
     {
         if (ConfigWatch.Busy(d.Id)) return Table.Cell("снимаю…", Ui.Secondary);
@@ -114,8 +187,26 @@ public sealed class ConfigTool : ToolView
     {
         _copy.IsEnabled = _save.IsEnabled = _version != null;
         List<ConfigText.Line> l = [];
+        var me = ConfigWatch.List.Find(d => d.Id == _device);
+        _partners = me == null ? [] : ConfigWatch.List.Where(d => d != me && d.Type == me.Type && ConfigWatch.Versions(d.Id).Count > 0).ToList();
+        if (_partners.All(d => d.Id != _other)) _other = null;
+        var was = _filling; _filling = true;
+        _partner.ItemsSource = _partners.Select(d => d.Title).ToList(); _partner.SelectedIndex = _partners.FindIndex(d => d.Id == _other);
+        _partner.IsVisible = _mode == 2 && _partners.Count > 0;
+        _filling = was;
         if (_version is not { } v || _device == null) _summary.Text = "Копий пока нет";
-        else if (_whole)
+        else if (_mode == 2)
+        {
+            if (_partners.Find(d => d.Id == _other) is { } o)
+            {
+                string a = ConfigWatch.Text(v), b = ConfigWatch.Text(ConfigWatch.Versions(o.Id)[0]), k = ConfigSearch.Kind(me!.Kind.Id, a);
+                var r = ConfigSearch.Compare(ConfigSearch.Entries(k, a), ConfigSearch.Entries(k, b));
+                l = r.Lines;
+                _summary.Text = l.Count == 0 ? "Настройки одинаковые" : $"Одинаково: {r.Same} · − здесь: {r.OnlyA} · + там: {r.OnlyB}";
+            }
+            else _summary.Text = _partners.Count == 0 ? "Нужно второе устройство того же типа со снятой копией" : "";
+        }
+        else if (_mode == 1)
         {
             l = ConfigWatch.Text(v).TrimEnd('\n').Split('\n').Select(x => new ConfigText.Line(ConfigText.Kind.Same, x)).ToList();
             _summary.Text = $"Строк: {l.Count}";
@@ -127,6 +218,7 @@ public sealed class ConfigTool : ToolView
             _summary.Text = $"Добавлено: {add}, убрано: {del}";
         }
         else _summary.Text = "Первая копия, сравнивать не с чем";
+        ToolTip.SetTip(_summary, _summary.Text);
         _lines.ItemsSource = l;
     }
 

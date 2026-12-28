@@ -1,9 +1,9 @@
 import Foundation
 
-// SNMP v1 и v2c без сторонних библиотек: только чтение (GET, GETNEXT, GETBULK).
+// SNMP v1, v2c и v3 без сторонних библиотек: только чтение (GET, GETNEXT, GETBULK).
 
 enum SnmpError: Error, LocalizedError {
-    case resolve(String), noAnswer, refused, badReply, cancelled, agent(Int)
+    case resolve(String), noAnswer, refused, badReply, cancelled, agent(Int), v3(String)
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +12,8 @@ enum SnmpError: Error, LocalizedError {
         case .refused: "На устройстве не работает SNMP: порт закрыт"
         case .badReply: "Устройство прислало непонятный ответ"
         case .cancelled: "Остановлено"
+        case .agent(16): "Пользователю SNMPv3 не разрешено чтение: проверьте его права на устройстве"
+        case .v3(let t): t
         case .agent(let c): "Устройство отклонило запрос, код \(c)"
         }
     }
@@ -64,6 +66,7 @@ enum Ber {
         init(_ d: [UInt8]) { self.d = d; i = 0; end = d.count }
         init(_ d: [UInt8], _ from: Int, _ to: Int) { self.d = d; i = from; end = to }
         var more: Bool { i < end }
+        var bytes: [UInt8] { Array(d[i..<end]) }
 
         /// Тег и границы содержимого; указатель переходит за элемент.
         mutating func next() throws -> (tag: UInt8, body: Reader) {
@@ -109,8 +112,10 @@ enum Ber {
 /// Один опрашиваемый узел. Методы блокируют поток: вызывать не из главного и по одному.
 final class SnmpClient: @unchecked Sendable {
     typealias Row = (oid: [UInt32], value: SnmpValue)
+    /// Групповые запросы есть в v2c и v3.
     let v2: Bool
     private let community: [UInt8]
+    private let usm: SnmpUsm?
     private var fd: Int32 = -1
     private var reqID = Int.random(in: 1...0x3fff_ffff)
     private let lock = NSLock()
@@ -118,8 +123,9 @@ final class SnmpClient: @unchecked Sendable {
     var timeout = 2.0
     var tries = 3
 
-    init(host: String, port: Int, community: String, v2: Bool) throws {
-        self.v2 = v2
+    init(host: String, port: Int, community: String, v2: Bool, v3: SnmpV3? = nil) throws {
+        self.v2 = v2 || v3 != nil
+        usm = v3.map(SnmpUsm.init)
         self.community = Array(community.utf8)
         var hints = addrinfo(); hints.ai_socktype = SOCK_DGRAM
         var res: UnsafeMutablePointer<addrinfo>?
@@ -151,13 +157,17 @@ final class SnmpClient: @unchecked Sendable {
         reqID = reqID % 0x3fff_ffff + 1
         let binds = oids.flatMap { Ber.tlv(0x30, Ber.oid($0) + [5, 0]) }
         let head = Ber.int(reqID) + Ber.int(0) + Ber.int(maxRep)   // для GETBULK это non-repeaters и max-repetitions
-        let msg = Ber.tlv(0x30, Ber.int(v2 ? 1 : 0) + Ber.tlv(4, community) + Ber.tlv(pdu, head + Ber.tlv(0x30, binds)))
+        let body = Ber.tlv(pdu, head + Ber.tlv(0x30, binds))
+        func message() throws -> [UInt8] { try usm?.seal(body, id: reqID) ?? Ber.tlv(0x30, Ber.int(v2 ? 1 : 0) + Ber.tlv(4, community) + body) }
+        var fixes = 0
         var buf = [UInt8](repeating: 0, count: 65536)
         var refused = false
-        for _ in 0..<tries {
+        for n in 0..<tries {
             if isStopped { throw SnmpError.cancelled }
+            if n > 0, let usm, usm.ambiguous { usm.flip() }
+            var msg = try message()
             if send(fd, msg, msg.count, 0) < 0 { if errno == ECONNREFUSED { refused = true }; usleep(200_000); continue }
-            let deadline = Date().addingTimeInterval(timeout)
+            var deadline = Date().addingTimeInterval(timeout)
             while true {
                 let left = deadline.timeIntervalSinceNow
                 if left <= 0 { break }
@@ -169,17 +179,38 @@ final class SnmpClient: @unchecked Sendable {
                 if n < 0 { if errno == ECONNREFUSED { refused = true; break }; continue }
                 refused = false
                 // Чужой, опоздавший или повреждённый пакет пропускаем.
-                if let r = try? Self.decode(Array(buf[0..<n])), r.id == reqID { return (r.error, r.rows) }
+                let d = Array(buf[0..<n])
+                guard let usm else {
+                    if let r = try? Self.decode(d), r.id == reqID { return (r.error, r.rows) }
+                    continue
+                }
+                do {
+                    switch try usm.open(d, id: reqID) {
+                    case .skip: continue
+                    case .pdu(let p): if let r = try? Self.decode(pdu: p), r.id == reqID { return (r.error, r.rows) }
+                    case .again:
+                        // Узел сообщил свой номер или часы: повторяем запрос уже с ними.
+                        fixes += 1
+                        if fixes > 5 { throw SnmpError.v3("Не удалось согласовать время с устройством по SNMPv3") }
+                        msg = try message()
+                        _ = send(fd, msg, msg.count, 0)
+                        deadline = Date().addingTimeInterval(timeout)
+                    }
+                } catch SnmpError.badReply { continue }
             }
         }
-        throw refused ? SnmpError.refused : SnmpError.noAnswer
+        throw refused ? SnmpError.refused : usm?.silence ?? SnmpError.noAnswer
     }
 
     static func decode(_ d: [UInt8]) throws -> (id: Int, error: Int, rows: [Row]) {
         var top = Ber.Reader(d)
         var m = try top.expect(0x30)
         _ = try m.expect(2); _ = try m.expect(4)
-        var p = try m.expect(0xA2)
+        return try decode(pdu: try m.expect(0xA2))
+    }
+
+    static func decode(pdu: Ber.Reader) throws -> (id: Int, error: Int, rows: [Row]) {
+        var p = pdu
         let id = Int(try p.expect(2).signed), err = Int(try p.expect(2).signed)
         _ = try p.expect(2)
         var list = try p.expect(0x30), rows: [Row] = []

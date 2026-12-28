@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import local.sysadmintool.core.SnmpV3
 import local.sysadmintool.core.SnmpWatch
 import local.sysadmintool.core.SnmpWatched
 import local.sysadmintool.core.rememberNotificationRequest
@@ -59,7 +60,7 @@ fun SnmpWatchCard(s: SnmpState) {
         OutlinedButton({ editing = s.watchDraft() }) { Text("Добавить") }
         if (w.devices.isNotEmpty()) {
             ChoiceRow("Опрос", SnmpWatch.SCHEDULES.map { it to "$it мин" }, w.every) { w.changeEvery(it) }
-            Text("Опрос идёт, пока программа открыта или включён «Мониторинг» с работой в фоне; по мобильной сети — только через VPN. О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список и community хранятся только на этом телефоне.", style = small, color = muted)
+            Text("Опрос идёт, пока программа открыта или включён «Мониторинг» с работой в фоне; по мобильной сети — только через VPN. О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список, community и пароли SNMPv3 хранятся только на этом телефоне.", style = small, color = muted)
         }
     }
     editing?.let { d -> WatchEditor(w, d) { saved -> editing = null; if (saved) ask() } }
@@ -121,8 +122,13 @@ private fun WatchEditor(w: SnmpWatch, device: SnmpWatched, close: (Boolean) -> U
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(d.name, { d = d.copy(name = it) }, Modifier.fillMaxWidth(), label = { Text("Имя") }, singleLine = true)
             HostField(d.host, { d = d.copy(host = it) }, "Адрес", Modifier.fillMaxWidth()) { ok() }
-            HostField(d.community, { d = d.copy(community = it) }, "Community", Modifier.fillMaxWidth()) { ok() }
-            ChoiceRow("Версия", listOf(true to "v2c", false to "v1"), d.v2) { d = d.copy(v2 = it) }
+            ChoiceRow("Версия", listOf(3 to "v3", 2 to "v2c", 1 to "v1"), if (d.v3 != null) 3 else if (d.v2) 2 else 1) { d = if (it == 3) d.copy(v3 = d.v3 ?: SnmpV3()) else d.copy(v3 = null, v2 = it == 2) }
+            val a = d.v3
+            if (a == null) HostField(d.community, { d = d.copy(community = it) }, "Community", Modifier.fillMaxWidth()) { ok() }
+            else {
+                HostField(a.user, { d = d.copy(v3 = a.copy(user = it)) }, "Пользователь", Modifier.fillMaxWidth()) { ok() }
+                SnmpV3Fields(a) { d = d.copy(v3 = it) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Следить", Modifier.weight(1f)); Switch(d.on, { d = d.copy(on = it) }) }
             Limit("Загрузка порта, %", d.load) { d = d.copy(load = it) }
             Limit("Ошибок на порту за час", d.errors) { d = d.copy(errors = it) }

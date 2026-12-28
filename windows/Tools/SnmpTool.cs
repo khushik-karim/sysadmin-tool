@@ -28,7 +28,11 @@ public sealed class SnmpTool : ToolView
     readonly Table _table = new(["", "Порт", "Скорость", "Входящий", "Исходящий", "Загрузка", "Ошибки", "Отброшено"],
         ["12", "*", "90", "105", "105", "120", "100", "95"], "Нет активных портов");
 
-    bool _v2 = Prefs.String("snmp.version") != "1";
+    static readonly string[] Versions = ["3", "2c", "1"];
+    int _version = Math.Max(0, Array.IndexOf(Versions, Prefs.String("snmp.version") ?? "2c"));
+    // Пароли на диск не сохраняются, как и community.
+    readonly SnmpV3Fields _v3 = new(new SnmpV3 { User = Prefs.String("snmp.v3.user") ?? "", Auth = Prefs.String("snmp.v3.auth") ?? "sha1", Priv = Prefs.String("snmp.v3.priv") ?? "aes128" });
+    bool V2 => _version != 2;
     int _interval = int.TryParse(Prefs.String("snmp.interval"), out var n) && Intervals.Contains(n) ? n : 10;
     bool _onlyUp = true, _failed;
     CancellationTokenSource? _cts;
@@ -48,9 +52,11 @@ public sealed class SnmpTool : ToolView
         _host.OnEnter(Start); _community.OnEnter(Start);
         ToolTip.SetTip(_community, "Строка доступа SNMP, задаётся на устройстве. Не сохраняется после закрытия программы.");
         var top = Ui.V(10, Ui.Row(8, _host, _community,
-            Ui.Combo(["v2c", "v1"], _v2 ? 0 : 1, i => { _v2 = i == 0; Prefs.SetString("snmp.version", _v2 ? "2c" : "1"); }, 80),
+            Ui.Combo(Versions.Select(v => "v" + v), _version, i => { _version = i; Prefs.SetString("snmp.version", Versions[i]); ShowVersion(); }, 80),
             Ui.Combo(Intervals.Select(i => $"{i} с"), Array.IndexOf(Intervals, _interval), i => { _interval = Intervals[i]; Prefs.SetString("snmp.interval", $"{_interval}"); }, 85),
-            _run, _watch), _status);
+            _run, _watch), _v3.Row(), _status);
+        foreach (var f in _v3.Inputs) f.OnEnter(Start);
+        ShowVersion();
         top.Margin = new Thickness(0, 0, 0, 10);
         DockPanel.SetDock(top, Dock.Top);
 
@@ -67,12 +73,14 @@ public sealed class SnmpTool : ToolView
         upper.Margin = new Thickness(0, 0, 0, 8);
         DockPanel.SetDock(upper, Dock.Top);
         _body = new DockPanel { Children = { upper, _table }, IsVisible = false };
-        _intro = Ui.Card("Опрос по SNMP", Ui.Text("Введите адрес устройства и его community. SNMP нужно заранее включить в настройках устройства и разрешить чтение. "
-            + "Поддерживаются версии v1 и v2c; программа только читает и ничего не меняет.", 13, Ui.Secondary, wrap: true));
+        _intro = Ui.Card("Опрос по SNMP", Ui.Text("Введите адрес устройства и его community, а для SNMPv3 — пользователя и пароли. SNMP нужно заранее включить в настройках устройства и разрешить чтение. "
+            + "Поддерживаются версии v1, v2c и v3; программа только читает и ничего не меняет.", 13, Ui.Secondary, wrap: true));
         _intro.VerticalAlignment = VerticalAlignment.Top;
         Content = new DockPanel { Children = { top, new Panel { Children = { _intro, _body } } } };
         _status.IsVisible = false;
     }
+
+    void ShowVersion() { _community.IsVisible = _version != 0; _v3.Panel!.IsVisible = _version == 0; }
 
     static Control Dot(IBrush c, Control text) => Ui.H(6, new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = c }, text);
 
@@ -91,7 +99,7 @@ public sealed class SnmpTool : ToolView
         var w = new SnmpWatchWindow(() =>
         {
             var host = (_host.Text ?? "").Trim();
-            return host.Length == 0 || SnmpWatch.Find(host) != null ? new() : new() { Name = _target == host ? _info?.Name ?? "" : "", Host = host, Community = _community.Text ?? "", V2 = _v2 };
+            return host.Length == 0 || SnmpWatch.Find(host) != null ? new() : new() { Name = _target == host ? _info?.Name ?? "" : "", Host = host, Community = _community.Text ?? "", V2 = V2, V3 = _version == 0 ? _v3.Value : null };
         });
         if ((TopLevel.GetTopLevel(this) as Window ?? MainWindow.Instance) is { } o) w.ShowDialog(o); else w.Show();
     }
@@ -117,16 +125,19 @@ public sealed class SnmpTool : ToolView
     {
         Stop();
         if (SnmpWatch.Split(_host.Text) is not { } a) { Status("Введите адрес устройства, например 192.168.1.1", true); return; }
+        var v3 = _version == 0 ? _v3.Value : null;
+        if (v3?.Problem is { } problem) { Status(problem, true); return; }
+        if (v3 != null) { Prefs.SetString("snmp.v3.user", v3.User); Prefs.SetString("snmp.v3.auth", v3.Auth); Prefs.SetString("snmp.v3.priv", v3.Priv); }
         var cts = _cts = new CancellationTokenSource();
         var comm = string.IsNullOrEmpty(_community.Text) ? "public" : _community.Text;
-        var v2 = _v2;
+        var v2 = V2;
         Prefs.SetString("snmp.host", _host.Text!.Trim());
         _target = _host.Text!.Trim();
         _info = null; _ports = []; _sensors = []; _selected = null;
         Render();
         _run.SetRunning(true);
         Status($"Подключаюсь к {_target}…");
-        try { await Run(a.Host, a.Port, comm, v2, cts.Token); }
+        try { await Run(a.Host, a.Port, comm, v2, v3, cts.Token); }
         catch (OperationCanceledException) { }
         catch (SnmpException e) when (_cts == cts)
         {
@@ -141,7 +152,7 @@ public sealed class SnmpTool : ToolView
         }
     }
 
-    async Task Run(string host, int port, string comm, bool v2, CancellationToken ct)
+    async Task Run(string host, int port, string comm, bool v2, SnmpV3? v3, CancellationToken ct)
     {
         async Task<T> Work<T>(Func<T> f)
         {
@@ -151,7 +162,7 @@ public sealed class SnmpTool : ToolView
         }
         var addr = await Validator.ResolveAsync(host) ?? throw new SnmpException($"Не удалось найти адрес узла {host}");
         ct.ThrowIfCancellationRequested();
-        using var client = new SnmpClient(addr, port, comm, v2, ct);
+        using var client = new SnmpClient(addr, port, comm, v2, ct, v3);
         var dev = new SnmpDevice(client);
         _info = await Work(dev.Info);
         Status("Читаю список портов…");
@@ -316,4 +327,49 @@ public sealed class SnmpTool : ToolView
         if (n.Count == 0 && _ports.Any(p => p.InRate != null)) n.Add((RTone.Good, "Новых ошибок нет, порты не перегружены."));
         return n.Take(12).ToList();
     }
+}
+
+/// <summary>Поля SNMPv3: пользователь, проверка, шифрование.</summary>
+public sealed class SnmpV3Fields
+{
+    readonly TextBox _user, _auth, _priv;
+    readonly ComboBox _authKind, _privKind;
+    public Control? Panel { get; private set; }
+    public IEnumerable<TextBox> Inputs => [_user, _auth, _priv];
+
+    public SnmpV3Fields(SnmpV3 a)
+    {
+        _user = Ui.Field("пользователь", a.User); _auth = Ui.Field("пароль проверки", a.AuthPass); _priv = Ui.Field("пароль шифрования", a.PrivPass);
+        _auth.PasswordChar = _priv.PasswordChar = '•';
+        _authKind = Ui.Combo(SnmpV3.Auths.Select(x => x.Title), Math.Max(0, Array.FindIndex(SnmpV3.Auths, x => x.Id == a.Auth)), _ => Refresh(), 130);
+        _privKind = Ui.Combo(SnmpV3.Privs.Select(x => x.Title), Math.Max(0, Array.FindIndex(SnmpV3.Privs, x => x.Id == a.Priv)), _ => Refresh(), 150);
+        Refresh();
+    }
+
+    void Refresh()
+    {
+        if (_authKind == null || _privKind == null) return; // список сообщает о выборе ещё при создании
+        var on = SnmpV3.Auths[Math.Max(0, _authKind.SelectedIndex)].Id != "none";
+        _auth.IsEnabled = _privKind.IsEnabled = on;
+        _priv.IsEnabled = on && SnmpV3.Privs[Math.Max(0, _privKind.SelectedIndex)].Id != "none";
+    }
+
+    public SnmpV3 Value => new()
+    {
+        User = (_user.Text ?? "").Trim(), Auth = SnmpV3.Auths[Math.Max(0, _authKind.SelectedIndex)].Id, Priv = SnmpV3.Privs[Math.Max(0, _privKind.SelectedIndex)].Id,
+        AuthPass = _auth.Text ?? "", PrivPass = _priv.Text ?? "",
+    };
+
+    /// <summary>Одной строкой, для экрана опроса.</summary>
+    public Control Row()
+    {
+        var g = new Grid { ColumnDefinitions = new("*,Auto,*,Auto,*"), ColumnSpacing = 8 };
+        Control[] c = [_user, _authKind, _auth, _privKind, _priv];
+        for (var i = 0; i < c.Length; i++) { Grid.SetColumn(c[i], i); g.Children.Add(c[i]); }
+        ToolTip.SetTip(g, "Те же значения, что заданы пользователю SNMPv3 на устройстве. Пароли не сохраняются после закрытия программы.");
+        return Panel = g;
+    }
+
+    /// <summary>Столбцом, для окна устройства.</summary>
+    public Control Column(Func<string, Control, Control> line) => Panel = Ui.V(8, line("Пользователь", _user), line("Проверка", _authKind), line("Пароль проверки", _auth), line("Шифрование", _privKind), line("Пароль шифрования", _priv));
 }

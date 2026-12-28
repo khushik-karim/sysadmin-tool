@@ -5,15 +5,15 @@ final class SnmpProbe: @unchecked Sendable {
     struct Port { var name: String; var up: Bool; var load: Double?; var errors: UInt64 }
     struct Reading { var time = Date(); var name = ""; var cpu: Double?; var sensors: [SnmpSensor] = []; var ports: [Port] = [] }
 
-    private let host: String, port: Int, community: String, v2: Bool
+    private let host: String, port: Int, community: String, v2: Bool, v3: SnmpV3?
     private var client: SnmpClient?, dev: SnmpDevice?
     private var ports: [SnmpPort] = [], base: Date?, agent: Double?, agentAt = Date()
 
-    init(host: String, port: Int, community: String, v2: Bool) { self.host = host; self.port = port; self.community = community; self.v2 = v2 }
+    init(host: String, port: Int, community: String, v2: Bool, v3: SnmpV3? = nil) { self.host = host; self.port = port; self.community = community; self.v2 = v2; self.v3 = v3 }
 
     func round() throws -> Reading {
         do {
-            if dev == nil { let c = try SnmpClient(host: host, port: port, community: community, v2: v2); client = c; dev = SnmpDevice(c) }
+            if dev == nil { let c = try SnmpClient(host: host, port: port, community: community, v2: v2, v3: v3); client = c; dev = SnmpDevice(c) }
             let d = dev!
             if ports.isEmpty { ports = try d.ports() }
             let k = try d.counters(), t = d.readAt, info = try d.info(), read = Date()
@@ -54,6 +54,8 @@ final class SnmpWatch: ObservableObject {
     struct Device: Codable, Identifiable, Hashable {
         var id = UUID().uuidString
         var name = "", host = "", community = "public", v2 = true, on = true
+        /// Есть — опрос по SNMPv3. Необязательное: в списках старых версий этого поля нет.
+        var v3: SnmpV3?
         /// Пороги; 0 — не следить.
         var load = 80, errors = 100, temp = 70, cpu = 90
         /// Порты, за которыми не следим, через запятую.
@@ -102,6 +104,10 @@ final class SnmpWatch: ObservableObject {
         var d = device
         d.host = d.host.trimmingCharacters(in: .whitespaces); d.name = LanSpeed.clean(d.name); d.skip = String(d.skip.prefix(500))
         if d.community.isEmpty { d.community = "public" }
+        if let v = d.v3 {
+            d.v3?.user = v.user.trimmingCharacters(in: .whitespaces)
+            if let e = d.v3?.problem { return e }
+        }
         guard SnmpModel.split(d.host) != nil else { return "Проверьте адрес: например, 192.168.1.1" }
         if devices.contains(where: { $0.host == d.host && $0.id != d.id }) { return "Устройство с таким адресом уже есть в списке" }
         guard (0...100).contains(d.load), (0...100).contains(d.cpu), (0...150).contains(d.temp), (0...1_000_000).contains(d.errors) else { return "Проверьте пороги: проценты от 0 до 100, температура до 150 °C" }
@@ -178,7 +184,7 @@ final class SnmpWatch: ObservableObject {
         guard !busy.contains(d.id), let (h, port) = SnmpModel.split(d.host) else { return }
         busy.insert(d.id)
         defer { busy.remove(d.id) }
-        let p = probes[d.id] ?? SnmpProbe(host: h, port: port, community: d.community, v2: d.v2)
+        let p = probes[d.id] ?? SnmpProbe(host: h, port: port, community: d.community, v2: d.v2, v3: d.v3)
         probes[d.id] = p
         let result: Result<SnmpProbe.Reading, Error> = await withCheckedContinuation { k in
             DispatchQueue.global(qos: .utility).async { k.resume(returning: Result { try p.round() }) }

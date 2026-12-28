@@ -7,7 +7,11 @@ using System.Text.RegularExpressions;
 namespace SysAdminTool.Core;
 
 /// <summary>Замечание проверки безопасности. Уровни: 2 — опасно, 1 — внимание, 0 — к сведению.</summary>
-public sealed record SecurityFinding(int Level, string Title, string Detail, string Advice);
+public sealed record SecurityFinding(int Level, string Title, string Detail, string Advice)
+{
+    /// <summary>Постоянное имя: по нему сравнивают с прошлой проверкой и скрывают. «c:» — настройки, остальное — сеть.</summary>
+    public string Key { get; init; } = "";
+}
 
 /// <summary>Правила общие для трёх систем: Resources/security/security.json.</summary>
 public sealed class SecurityRules
@@ -137,7 +141,7 @@ public static class SecurityConfig
                 detail = string.Join("\n", hits.Take(3).Select(h => { var s = mask.Replace(h.Text, "$1 •••"); return $"строка {h.N}: " + (s.Length > 160 ? s[..160] + "…" : s); }))
                     + (hits.Count > 3 ? $"\nи ещё строк: {hits.Count - 3}" : "");
             }
-            o.Add(new(r.Level, r.Title, detail, r.Advice));
+            o.Add(new(r.Level, r.Title, detail, r.Advice) { Key = "c:" + r.Id });
         }
         return o;
     }
@@ -231,13 +235,13 @@ public static class SecurityProbe
         if (p.Expect is { } e && p.Hit is { } h)
         {
             var x = new Regex(e, RegexOptions.CultureInvariant);
-            if (x.IsMatch(await Talk(host, p.Port, p.Send, ct, enough: x.IsMatch))) return new(h.Level, h.Title, at, h.Advice);
+            if (x.IsMatch(await Talk(host, p.Port, p.Send, ct, enough: x.IsMatch))) return new(h.Level, h.Title, at, h.Advice) { Key = $"p:{p.Port}!" };
         }
-        return p.Level is { } l ? new(l, p.Title, at, p.Advice) : null;
+        return p.Level is { } l ? new(l, p.Title, at, p.Advice) { Key = $"p:{p.Port}" } : null;
     }
 
     public static async Task<SecurityFinding?> Check(string host, SecurityRules.WebRule w, int port, CancellationToken ct) =>
-        await Open(host, port, ct) && await Login(host, port, ct) ? new(w.Level, w.Title, $"http://{host}" + (port == 80 ? "" : $":{port}"), w.Advice) : null;
+        await Open(host, port, ct) && await Login(host, port, ct) ? new(w.Level, w.Title, $"http://{host}" + (port == 80 ? "" : $":{port}"), w.Advice) { Key = $"w:{port}" } : null;
 
     public static async Task<SecurityFinding?> Check(string host, SecurityRules.SnmpRule s, CancellationToken ct)
     {
@@ -245,6 +249,6 @@ public static class SecurityProbe
         var text = await Task.Factory.StartNew(() => { try { return Snmp(host, s.Community, ct); } catch (OperationCanceledException) { return null; } }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         if (text == null) return null;
         var first = text.Split('\r', '\n')[0];
-        return new(s.Level, s.Title, "порт 161" + (first.Length > 0 ? $", ответ: {(first.Length > 80 ? first[..80] : first)}" : ""), s.Advice);
+        return new(s.Level, s.Title, "порт 161" + (first.Length > 0 ? $", ответ: {(first.Length > 80 ? first[..80] : first)}" : ""), s.Advice) { Key = "s:" + s.Community };
     }
 }

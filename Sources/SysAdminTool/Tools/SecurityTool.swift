@@ -5,7 +5,7 @@ import SwiftUI
 final class SecurityModel: ObservableObject {
     struct Device: Identifiable {
         var id: String { host }
-        var host: String, name: String, findings: [SecurityFinding] = []
+        var host: String, name: String, findings: [SecurityFinding] = [], mac = ""
         var worst: Int { findings.map(\.level).max() ?? -1 }
         var order: UInt32 { IPv4Calc.parse(host) ?? .max }
     }
@@ -19,12 +19,43 @@ final class SecurityModel: ObservableObject {
     @Published var notes: [String] = []
     @Published var finished: Date?
     @Published var hidden = false
+    @Published var diff: SecurityHistory.Diff?
+    @Published private(set) var ignored = Store.load("security.ignored", as: [SecurityHistory.Ignored].self) ?? []
+    /// Проверенное до конца в этот раз: только об этом можно сказать «исправлено».
+    private var doneNet: Set<String> = [], doneConfigs: Set<String> = []
     private var task: Task<Void, Never>?
 
+    private func rule(_ d: Device, _ key: String) -> SecurityHistory.Ignored? { ignored.first { $0.hides(d.host, d.mac, key) } }
+    /// Устройства без скрытых замечаний.
+    var view: [Device] {
+        devices.map { d in var v = d; v.findings.removeAll { rule(d, $0.key) != nil }; return v }
+    }
+    /// Скрытые, которые нашлись и в этот раз.
+    var muted: [(device: Device, rule: SecurityHistory.Ignored)] {
+        devices.flatMap { d in d.findings.compactMap { f in rule(d, f.key).map { (d, $0) } } }
+    }
+    func isNew(_ d: Device, _ f: SecurityFinding) -> Bool { diff?.fresh.contains(SecurityHistory.Ignored.id(d.host, f.key)) ?? false }
+
+    func ignore(_ d: Device, _ f: SecurityFinding, reason: String) {
+        ignored.removeAll { $0.hides(d.host, d.mac, f.key) }
+        ignored.append(.init(host: d.host, key: f.key, title: f.title, reason: String(reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)), date: Date(), mac: d.mac))
+        Store.save("security.ignored", ignored)
+    }
+
+    func restore(_ i: SecurityHistory.Ignored) { ignored.removeAll { $0.id == i.id }; Store.save("security.ignored", ignored) }
+
+    /// Сравнить с прошлой проверкой и запомнить эту.
+    func remember() {
+        var h = SecurityHistory(hosts: Store.load("security.last", as: [String: SecurityHistory.Host].self) ?? [:])
+        diff = h.update(devices.map { ($0.host, $0.name, $0.mac, $0.findings) }, net: doneNet, configs: doneConfigs,
+                        ignored: Set(devices.flatMap { d in d.findings.filter { rule(d, $0.key) != nil }.map { SecurityHistory.Ignored.id(d.host, $0.key) } }))
+        Store.save("security.last", h.hosts)
+    }
+
     /// Сначала самые опасные, внутри — по адресу.
-    var sorted: [Device] { devices.filter { !$0.findings.isEmpty }.sorted { ($0.worst, $1.order) > ($1.worst, $0.order) } }
-    var clean: [Device] { devices.filter(\.findings.isEmpty).sorted { $0.order < $1.order } }
-    func count(_ level: Int) -> Int { devices.reduce(0) { $0 + $1.findings.filter { $0.level == level }.count } }
+    var sorted: [Device] { view.filter { !$0.findings.isEmpty }.sorted { ($0.worst, $1.order) > ($1.worst, $0.order) } }
+    var clean: [Device] { view.filter(\.findings.isEmpty).sorted { $0.order < $1.order } }
+    func count(_ level: Int) -> Int { view.reduce(0) { $0 + $1.findings.filter { $0.level == level }.count } }
 
     private func add(_ host: String, _ name: String = "", _ f: [SecurityFinding] = []) {
         let i = devices.firstIndex { $0.host == host } ?? { devices.append(Device(host: host, name: name)); return devices.count - 1 }()
@@ -35,13 +66,13 @@ final class SecurityModel: ObservableObject {
     func start() {
         guard !running else { return }
         guard let rules = SecurityRules.shared else { status = "Не найден файл правил. Переустановите программу"; return }
-        running = true; progress = 0; devices = []; notes = []; finished = nil; hidden = false
+        running = true; progress = 0; devices = []; notes = []; finished = nil; hidden = false; diff = nil; doneNet = []; doneConfigs = []
         task = Task {
             if checkConfigs { await configs(rules) }
             if checkNet, !Task.isCancelled { await network(rules) }
             running = false
             if Task.isCancelled { status = "Остановлено: показано то, что успели проверить" }
-            else { finished = Date(); status = devices.isEmpty ? "" : "Проверено устройств: \(devices.count)" }
+            else { finished = Date(); remember(); status = devices.isEmpty ? "" : "Проверено устройств: \(devices.count)" }
         }
     }
 
@@ -61,6 +92,7 @@ final class SecurityModel: ObservableObject {
             }.value
             guard let found else { notes.append("\(d.title): по настройкам не удалось понять тип устройства, правила не применялись"); continue }
             let day = ConfigView.time(v.date)
+            doneConfigs.insert(d.host)
             add(d.host, d.name, found.map { f in var f = f; f.detail = "Копия от \(day), " + f.detail; return f })
         }
         if w.devices.isEmpty { notes.append("Копий конфигураций пока нет. Добавьте роутеры и коммутаторы в «Копии конфигураций», и программа проверит их настройки") }
@@ -98,8 +130,10 @@ final class SecurityModel: ObservableObject {
             for h in hosts { let l = LANModel.shared.label(h.mac); g.addTask { (h.ip, l ?? LANModel.reverseName(h.ip)) } }
             for await (ip, name) in g where devices.first(where: { $0.host == ip })?.name.isEmpty ?? true { add(ip, name) }
         }
+        for h in hosts { if let i = devices.firstIndex(where: { $0.host == h.ip }) { devices[i].mac = h.mac } }
         status = "Проверяю устройства: \(hosts.count), сеть \(subnet)…"
         await probe(hosts.map(\.ip), rules)
+        if !Task.isCancelled { doneNet = Set(hosts.map(\.ip)) }
     }
 
     func probe(_ hosts: [String], _ rules: SecurityRules) async {
@@ -134,19 +168,33 @@ final class SecurityModel: ObservableObject {
         r.metrics([RMetric("Опасно", "\(count(2))", count(2) > 0 ? .bad : .good), RMetric("Внимание", "\(count(1))", count(1) > 0 ? .warn : .good),
                    RMetric("К сведению", "\(count(0))", .muted), RMetric("Устройств", "\(devices.count)")])
         r.notes([(verdict.level == 2 ? .bad : verdict.level == 1 ? .warn : .good, verdict.text)] + notes.map { (.accent, $0) })
+        if let x = diff {
+            r.heading("С прошлой проверки", ConfigView.time(x.since))
+            r.text(Self.summary(x))
+            if !x.fixed.isEmpty { r.table(["Исправлено", "Устройство", "Почему так считаем"], x.fixed.map { [RCell($0.title, .good), RCell($0.name.isEmpty ? $0.host : "\($0.name) (\($0.host))"), RCell($0.how)] }) }
+        }
         for d in sorted {
             r.heading(d.name.isEmpty ? d.host : d.name, d.name.isEmpty ? nil : d.host)
             r.table(["Уровень", "Замечание", "Где", "Что сделать"], d.findings.map { f in
-                [RCell(Self.levels[f.level], f.level == 2 ? .bad : f.level == 1 ? .warn : .muted), RCell(f.title), RCell(f.detail), RCell(f.advice)]
+                [RCell(Self.levels[f.level], f.level == 2 ? .bad : f.level == 1 ? .warn : .muted), RCell(f.title + (isNew(d, f) ? " (новое)" : "")), RCell(f.detail), RCell(f.advice)]
             })
         }
         if !clean.isEmpty { r.heading("Без замечаний"); r.text(clean.map { $0.name.isEmpty ? $0.host : "\($0.name) (\($0.host))" }.joined(separator: ", ")) }
+        if !muted.isEmpty {
+            r.heading("Скрытые замечания")
+            r.table(["Замечание", "Устройство", "Причина", "Скрыто"], muted.map { [RCell($0.rule.title), RCell($0.device.name.isEmpty ? $0.device.host : "\($0.device.name) (\($0.device.host))"), RCell($0.rule.reason.isEmpty ? "не указана" : $0.rule.reason), RCell(ConfigView.time($0.rule.date))] })
+        }
         return r
     }
+
+    static func summary(_ d: SecurityHistory.Diff) -> String { "Исправлено: \(d.fixed.count) · Новых: \(d.fresh.count) · Осталось: \(d.same)" }
 }
 
 struct SecurityView: View {
     @ObservedObject var model: SecurityModel
+    @State private var hiding: (device: SecurityModel.Device, finding: SecurityFinding)?
+    @State private var reason = ""
+    @State private var showMuted = false
 
     var body: some View {
         ToolPage(tool: .security, subtitle: "Опасные службы у устройств сети и ошибки в сохранённых настройках", report: { model.report }) {
@@ -174,6 +222,7 @@ struct SecurityView: View {
                 if !model.running { Text(model.verdict.text).font(.headline).foregroundStyle([Color.green, .orange, .red][model.verdict.level]) }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
+                        if let x = model.diff { changes(x) }
                         ForEach(model.sorted) { d in device(d) }
                         if !model.running, !model.clean.isEmpty {
                             DisclosureGroup("Без замечаний: \(model.clean.count)", isExpanded: $model.hidden) {
@@ -181,11 +230,51 @@ struct SecurityView: View {
                                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                             }
                         }
+                        if !model.muted.isEmpty { muted }
                     }
                 }
             }
-            Text("Проверяйте только свою сеть. Пароли не подбираются и настройки не меняются: программа лишь смотрит, какие службы отвечают, и пробует стандартные строки SNMP. Этот Mac не проверяется.")
+            Text("Проверяйте только свою сеть. Пароли не подбираются и настройки не меняются: программа лишь смотрит, какие службы отвечают, и пробует стандартные строки SNMP. Этот Mac не проверяется. Итог последней проверки хранится только на этом Mac, чтобы показать, что изменилось.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        .alert("Скрыть «\(hiding?.finding.title ?? "")»?", isPresented: Binding(get: { hiding != nil }, set: { if !$0 { hiding = nil } })) {
+            TextField("Причина, необязательно", text: $reason)
+            Button("Скрыть") { if let h = hiding { model.ignore(h.device, h.finding, reason: reason) }; hiding = nil }
+            Button("Отмена", role: .cancel) { hiding = nil }
+        } message: { Text("Для устройства \(hiding.map { $0.device.name.isEmpty ? $0.device.host : $0.device.name } ?? "") это замечание больше не будет считаться проблемой. Вернуть его можно внизу списка.") }
+    }
+
+    private func changes(_ x: SecurityHistory.Diff) -> some View {
+        Card {
+            HStack {
+                Text("С прошлой проверки").font(.headline)
+                Text(ConfigView.time(x.since)).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Text(SecurityModel.summary(x)).monospacedDigit()
+            }
+            ForEach(x.fixed) { f in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).frame(width: 18)
+                    Text(f.title); Text((f.name.isEmpty ? f.host : f.name) + " · " + f.how).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var muted: some View {
+        DisclosureGroup("Скрытые замечания: \(model.muted.count)", isExpanded: $showMuted) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(model.muted, id: \.rule.id) { m in
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(m.rule.title)
+                            Text((m.device.name.isEmpty ? m.device.host : m.device.name) + (m.rule.reason.isEmpty ? "" : " · " + m.rule.reason)).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Вернуть") { model.restore(m.rule) }
+                    }
+                }
+            }.padding(.top, 6)
         }
     }
 
@@ -202,11 +291,16 @@ struct SecurityView: View {
                         .foregroundStyle([Color.secondary, .orange, .red][f.level]).frame(width: 18).help(SecurityModel.levels[f.level])
                         .accessibilityLabel(SecurityModel.levels[f.level])
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(f.title).fontWeight(.medium)
+                        HStack(spacing: 8) {
+                            Text(f.title).fontWeight(.medium)
+                            if model.isNew(d, f) { Text("новое").font(.caption).padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Color.accentColor.opacity(0.25))) }
+                        }
                         Text(f.detail).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                         Text(f.advice).font(.callout)
                     }
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Button { reason = ""; hiding = (d, f) } label: { Image(systemName: "eye.slash") }.buttonStyle(.borderless).disabled(model.running)
+                        .help("Скрыть: об этом известно, так и задумано").accessibilityLabel("Скрыть замечание")
                 }
             }
         }

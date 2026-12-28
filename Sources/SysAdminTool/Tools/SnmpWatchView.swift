@@ -24,7 +24,7 @@ struct SnmpWatchSheet: View {
                     VStack(spacing: 0) { ForEach(watch.devices) { row($0); Divider() } }
                 }.frame(minHeight: 200, maxHeight: 420)
             }
-            Text("Опрос идёт, пока программа открыта или работает в фоне. О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список и community хранятся только на этом Mac.")
+            Text("Опрос идёт, пока программа открыта или работает в фоне. О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список, community и пароли SNMPv3 хранятся только на этом Mac.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack { Spacer(); Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction) }
         }
@@ -39,7 +39,7 @@ struct SnmpWatchSheet: View {
     private var draft: SnmpWatch.Device {
         let host = model.host.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, watch.find(host: host) == nil else { return .init() }
-        return .init(name: model.target == host ? model.info?.name ?? "" : "", host: host, community: model.community, v2: model.v2)
+        return .init(name: model.target == host ? model.info?.name ?? "" : "", host: host, community: model.community, v2: model.version != 1, v3: model.version == 3 ? model.v3 : nil)
     }
 
     static func summary(_ s: SnmpWatch.State?) -> String {
@@ -83,8 +83,17 @@ struct SnmpWatchEditor: View {
             Form {
                 TextField("Имя", text: $device.name, prompt: Text("Коммутатор, 2 этаж"))
                 TextField("Адрес", text: $device.host, prompt: Text("192.168.1.1"))
-                TextField("Community", text: $device.community)
-                Picker("Версия", selection: $device.v2) { Text("v2c").tag(true); Text("v1").tag(false) }
+                Picker("Версия", selection: version) { Text("v3").tag(3); Text("v2c").tag(2); Text("v1").tag(1) }
+                if device.v3 == nil { TextField("Community", text: $device.community) }
+                else {
+                    TextField("Пользователь", text: access.user)
+                    Picker("Проверка", selection: access.auth) { ForEach(SnmpV3.Auth.allCases) { Text($0.title).tag($0) } }
+                    if access.auth.wrappedValue != .none {
+                        SecureField("Пароль проверки", text: access.authPass)
+                        Picker("Шифрование", selection: access.priv) { ForEach(SnmpV3.Priv.allCases) { Text($0.title).tag($0) } }
+                        if access.priv.wrappedValue != .none { SecureField("Пароль шифрования", text: access.privPass) }
+                    }
+                }
                 Toggle("Следить", isOn: $device.on)
                 Section {
                     limit("Загрузка порта, %", $device.load)
@@ -104,6 +113,13 @@ struct SnmpWatchEditor: View {
                 }.keyboardShortcut(.defaultAction) }
         }.padding(20).frame(width: 440)
     }
+
+    private var version: Binding<Int> {
+        Binding(get: { device.v3 != nil ? 3 : device.v2 ? 2 : 1 }, set: { v in
+            if v == 3 { if device.v3 == nil { device.v3 = .init() } } else { device.v3 = nil; device.v2 = v == 2 }
+        })
+    }
+    private var access: Binding<SnmpV3> { Binding(get: { device.v3 ?? .init() }, set: { device.v3 = $0 }) }
 
     private func limit(_ title: String, _ v: Binding<Int>) -> some View { TextField(title, value: v, format: .number.grouping(.never)) }
 }

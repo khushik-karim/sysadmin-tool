@@ -12,13 +12,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-// SNMP v1 и v2c без сторонних библиотек: только чтение (GET, GETNEXT, GETBULK).
+// SNMP v1, v2c и v3 без сторонних библиотек: только чтение (GET, GETNEXT, GETBULK).
 
-class SnmpException(message: String) : Exception(message) {
+/** damaged — повреждённый пакет: его пропускают и ждут следующий. */
+class SnmpException(message: String, val damaged: Boolean = false) : Exception(message) {
     companion object {
         fun noAnswer() = SnmpException("Устройство не ответило по SNMP. Проверьте, что SNMP на нём включён, community и версия указаны верно, а опрос с этого адреса разрешён: при неверной community устройства обычно молчат.")
         fun refused() = SnmpException("На устройстве не работает SNMP: порт закрыт")
-        fun bad() = SnmpException("Устройство прислало непонятный ответ")
+        fun bad() = SnmpException("Устройство прислало непонятный ответ", true)
     }
 }
 
@@ -74,6 +75,7 @@ object Ber {
 
     class Reader(private val d: ByteArray, private var i: Int = 0, private val end: Int = d.size) {
         val more get() = i < end
+        val position get() = i
         val bytes: ByteArray get() = d.copyOfRange(i, end)
         private fun u(k: Int) = d[k].toInt() and 255
 
@@ -119,9 +121,12 @@ object Ber {
 }
 
 /** Один опрашиваемый узел. Методы блокируют поток: вызывать из IO и по одному. */
-class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolean, private val timeoutMs: Int = TIMEOUT_MS, private val tries: Int = TRIES) : AutoCloseable {
+class SnmpClient(host: InetAddress, port: Int, community: String, v2: Boolean, private val timeoutMs: Int = TIMEOUT_MS, private val tries: Int = TRIES, v3: SnmpV3? = null) : AutoCloseable {
     class Row(val oid: SnmpOid, val value: SnmpValue)
 
+    /** Групповые запросы есть в v2c и v3. */
+    val v2 = v2 || v3 != null
+    private val usm = v3?.let { SnmpUsm(it) }
     private val s = DatagramSocket()
     private val comm = community.toByteArray()
     private val buf = ByteArray(65536)
@@ -143,14 +148,17 @@ class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolea
         val binds = oids.map { Ber.tlv(0x30, Ber.oid(it) + byteArrayOf(5, 0)) }.fold(ByteArray(0)) { a, b -> a + b }
         // для GETBULK это non-repeaters и max-repetitions
         val body = Ber.int(id) + Ber.int(0) + Ber.int(maxRep) + Ber.tlv(0x30, binds)
-        val msg = Ber.tlv(0x30, Ber.int(if (v2) 1 else 0) + Ber.tlv(4, comm) + Ber.tlv(pdu, body))
-        var refused = false
-        repeat(tries) {
+        val data = Ber.tlv(pdu, body)
+        fun message() = usm?.seal(data, id) ?: Ber.tlv(0x30, Ber.int(if (v2) 1 else 0) + Ber.tlv(4, comm) + data)
+        var refused = false; var fixes = 0
+        repeat(tries) { n ->
             check()
+            if (n > 0 && usm != null && usm.ambiguous) usm.flip()
+            val msg = message()
             try { s.send(DatagramPacket(msg, msg.size)) }
             catch (e: PortUnreachableException) { refused = true; Thread.sleep(200); return@repeat }
             catch (e: java.io.IOException) { check(); Thread.sleep(200); return@repeat }
-            val until = System.nanoTime() / 1_000_000 + timeoutMs
+            var until = System.nanoTime() / 1_000_000 + timeoutMs
             while (true) {
                 val left = until - System.nanoTime() / 1_000_000
                 if (left <= 0) break
@@ -162,12 +170,22 @@ class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolea
                 catch (e: java.io.IOException) { check(); continue }
                 refused = false
                 // Чужой, опоздавший или повреждённый пакет пропускаем.
-                val r = try { decode(buf.copyOf(p.length)) } catch (e: SnmpException) { null }
+                val d = buf.copyOf(p.length)
+                val o = try { if (usm == null) SnmpUsm.Opened(pdu(d)) else usm.open(d, id) } catch (e: SnmpException) { if (e.damaged) continue else throw e }
+                if (o.again) {
+                    // Узел сообщил свой номер или часы: повторяем запрос уже с ними.
+                    if (++fixes > 5) throw SnmpException("Не удалось согласовать время с устройством по SNMPv3")
+                    val again = message()
+                    try { s.send(DatagramPacket(again, again.size)) } catch (e: java.io.IOException) { check(); break }
+                    until = System.nanoTime() / 1_000_000 + timeoutMs
+                    continue
+                }
+                val r = try { decode(o.pdu ?: continue) } catch (e: SnmpException) { null }
                 if (r != null && r.first == id.toLong()) return r.second to r.third
             }
         }
         check()
-        throw if (refused) SnmpException.refused() else SnmpException.noAnswer()
+        throw if (refused) SnmpException.refused() else usm?.silence() ?: SnmpException.noAnswer()
     }
 
     /** Отдельные значения; чего нет на устройстве, то null. */
@@ -187,7 +205,7 @@ class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolea
             val (err, rows) = if (v2) request(0xA5, listOf(cur), rep) else request(0xA1, listOf(cur))
             if (err == 1 && v2 && rep > 1) { rep /= 2; continue }   // ответ не поместился в пакет
             if (err == 2) break                                     // v1: дальше ничего нет
-            if (err != 0) throw SnmpException("Устройство отклонило запрос, код $err")
+            if (err != 0) throw SnmpException(if (err == 16) "Пользователю SNMPv3 не разрешено чтение: проверьте его права на устройстве" else "Устройство отклонило запрос, код $err")
             if (rows.isEmpty()) break
             for (row in rows) {
                 if (row.value === SnmpValue.other) return out
@@ -211,10 +229,13 @@ class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolea
             return a.size - b.size
         }
 
-        fun decode(d: ByteArray): Triple<Long, Int, List<Row>> {
+        private fun pdu(d: ByteArray): Ber.Reader {
             val m = Ber.Reader(d).expect(0x30)
             m.expect(2); m.expect(4)
-            val p = m.expect(0xA2)
+            return m.expect(0xA2)
+        }
+
+        private fun decode(p: Ber.Reader): Triple<Long, Int, List<Row>> {
             val id = p.expect(2).signed; val err = p.expect(2).signed.toInt()
             p.expect(2)
             val list = p.expect(0x30); val rows = ArrayList<Row>()

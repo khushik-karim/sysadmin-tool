@@ -5,6 +5,8 @@ import Network
 struct SecurityFinding: Identifiable {
     let id = UUID()
     var level: Int, title: String, detail: String, advice: String
+    /// Постоянное имя: по нему сравнивают с прошлой проверкой и скрывают. «c:» — настройки, остальное — сеть.
+    var key = ""
 }
 
 /// Правила общие для трёх систем: Resources/security/security.json.
@@ -106,7 +108,7 @@ enum SecurityConfig {
                     return "строка \(h.n): " + (s.count > 160 ? s.prefix(160) + "…" : s)
                 }.joined(separator: "\n") + (hits.count > 3 ? "\nи ещё строк: \(hits.count - 3)" : "")
             }
-            return SecurityFinding(level: r.level, title: r.title, detail: detail, advice: r.advice)
+            return SecurityFinding(level: r.level, title: r.title, detail: detail, advice: r.advice, key: "c:" + r.id)
         }
     }
 }
@@ -189,14 +191,14 @@ enum SecurityProbe {
         let at = "порт \(port.port)"
         if let e = port.expect, let h = port.hit {
             let r = await talk(host, port.port, send: port.send, enough: { matches(e, $0) })
-            if matches(e, r) { return SecurityFinding(level: h.level, title: h.title, detail: at, advice: h.advice) }
+            if matches(e, r) { return SecurityFinding(level: h.level, title: h.title, detail: at, advice: h.advice, key: "p:\(port.port)!") }
         }
-        return port.level.map { SecurityFinding(level: $0, title: port.title, detail: at, advice: port.advice) }
+        return port.level.map { SecurityFinding(level: $0, title: port.title, detail: at, advice: port.advice, key: "p:\(port.port)") }
     }
 
     static func check(_ host: String, web: SecurityRules.Web, port: UInt16) async -> SecurityFinding? {
         guard await PortProbe.check(host: host, port: port, timeout: 1).0 == .open, await login(host, port) else { return nil }
-        return SecurityFinding(level: web.level, title: web.title, detail: "http://\(host)" + (port == 80 ? "" : ":\(port)"), advice: web.advice)
+        return SecurityFinding(level: web.level, title: web.title, detail: "http://\(host)" + (port == 80 ? "" : ":\(port)"), advice: web.advice, key: "w:\(port)")
     }
 
     static func check(_ host: String, snmp: SecurityRules.Snmp) async -> SecurityFinding? {
@@ -204,6 +206,6 @@ enum SecurityProbe {
         let text: String? = await withCheckedContinuation { c in PortProbe.queue.async { c.resume(returning: Self.snmp(host, snmp.community)) } }
         guard let text else { return nil }
         let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        return SecurityFinding(level: snmp.level, title: snmp.title, detail: "порт 161" + (first.isEmpty ? "" : ", ответ: \(first.prefix(80))"), advice: snmp.advice)
+        return SecurityFinding(level: snmp.level, title: snmp.title, detail: "порт 161" + (first.isEmpty ? "" : ", ответ: \(first.prefix(80))"), advice: snmp.advice, key: "s:" + snmp.community)
     }
 }

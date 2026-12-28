@@ -6,7 +6,12 @@ final class SnmpModel: ObservableObject {
     @Published var host = UserDefaults.standard.string(forKey: "snmp.host") ?? ""
     /// Работает как пароль, поэтому на диск не сохраняется.
     @Published var community = "public"
-    @Published var v2 = UserDefaults.standard.object(forKey: "snmp.v2") as? Bool ?? true
+    /// 1, 2 (v2c) или 3.
+    @Published var version = UserDefaults.standard.object(forKey: "snmp.version") as? Int ?? (UserDefaults.standard.object(forKey: "snmp.v2") as? Bool == false ? 1 : 2)
+    /// Пароли на диск не сохраняются, как и community.
+    @Published var v3 = SnmpV3(user: UserDefaults.standard.string(forKey: "snmp.v3.user") ?? "",
+                               auth: UserDefaults.standard.string(forKey: "snmp.v3.auth").flatMap(SnmpV3.Auth.init) ?? .sha1,
+                               priv: UserDefaults.standard.string(forKey: "snmp.v3.priv").flatMap(SnmpV3.Priv.init) ?? .aes128)
     @Published var interval = UserDefaults.standard.object(forKey: "snmp.interval") as? Int ?? 10
     @Published var onlyUp = true
     @Published var selected: UInt32?
@@ -50,24 +55,30 @@ final class SnmpModel: ObservableObject {
     func start() {
         stop()
         guard let (h, port) = Self.split(host) else { failed = true; status = "Введите адрес устройства, например 192.168.1.1"; return }
-        let comm = community.isEmpty ? "public" : community, v2 = v2
+        v3.user = v3.user.trimmingCharacters(in: .whitespaces)
+        if version == 3, let e = v3.problem { failed = true; status = e; return }
+        let comm = community.isEmpty ? "public" : community, v2 = version != 1, v3 = version == 3 ? v3 : nil
         UserDefaults.standard.set(host, forKey: "snmp.host")
-        UserDefaults.standard.set(v2, forKey: "snmp.v2")
+        UserDefaults.standard.set(version, forKey: "snmp.version")
+        if let v3 {
+            UserDefaults.standard.set(v3.user, forKey: "snmp.v3.user")
+            UserDefaults.standard.set(v3.auth.rawValue, forKey: "snmp.v3.auth"); UserDefaults.standard.set(v3.priv.rawValue, forKey: "snmp.v3.priv")
+        }
         info = nil; ports = []; sensors = []; selected = nil; started = nil
         target = host.trimmingCharacters(in: .whitespaces)
         running = true; failed = false
         status = "Подключаюсь к \(target)…"
-        task = Task { await run(h, port, comm, v2) }
+        task = Task { await run(h, port, comm, v2, v3) }
     }
 
-    private func run(_ h: String, _ port: Int, _ comm: String, _ v2: Bool) async {
+    private func run(_ h: String, _ port: Int, _ comm: String, _ v2: Bool, _ v3: SnmpV3?) async {
         func work<T>(_ f: @escaping @Sendable () throws -> T) async throws -> T {
             let r = try await Task.detached(priority: .userInitiated) { try f() }.value
             try Task.checkCancellation()
             return r
         }
         do {
-            let c = try await work { try SnmpClient(host: h, port: port, community: comm, v2: v2) }
+            let c = try await work { try SnmpClient(host: h, port: port, community: comm, v2: v2, v3: v3) }
             client = c
             let dev = SnmpDevice(c)
             info = try await work { try dev.info() }
@@ -201,10 +212,12 @@ struct SnmpView: View {
                 TextField("Адрес устройства", text: $model.host)
                     .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
                     .frame(minWidth: 110).onSubmit { if !model.running { model.start() } }
-                TextField("community", text: $model.community)
-                    .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).frame(width: 130)
-                    .help("Строка доступа SNMP, задаётся на устройстве. Не сохраняется после закрытия программы.")
-                Picker("Версия", selection: $model.v2) { Text("v2c").tag(true); Text("v1").tag(false) }.frame(width: 120)
+                if model.version != 3 {
+                    TextField("community", text: $model.community)
+                        .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).frame(width: 130)
+                        .help("Строка доступа SNMP, задаётся на устройстве. Не сохраняется после закрытия программы.")
+                }
+                Picker("Версия", selection: $model.version) { Text("v3").tag(3); Text("v2c").tag(2); Text("v1").tag(1) }.frame(width: 120)
                 Picker("Интервал", selection: $model.interval) { ForEach([5, 10, 30, 60], id: \.self) { Text("\($0) с").tag($0) } }.frame(width: 140)
                     .onChange(of: model.interval) { UserDefaults.standard.set(model.interval, forKey: "snmp.interval") }
                 RunButton(isRunning: model.running, start: model.start, stop: model.stop)
@@ -215,6 +228,7 @@ struct SnmpView: View {
                 .help("Опрашивать устройства в фоне и сообщать о превышении порогов")
             }
             .sheet(isPresented: $showWatch) { SnmpWatchSheet(model: model) }
+            if model.version == 3 { SnmpV3Row(access: $model.v3) { if !model.running { model.start() } }.disabled(model.running) }
 
             if !model.status.isEmpty {
                 Text(model.status).font(.callout).foregroundStyle(model.failed ? Color.red : .secondary)
@@ -241,7 +255,7 @@ struct SnmpView: View {
                 table
             } else {
                 ContentUnavailableView("Опрос по SNMP", systemImage: Tool.snmp.icon, description:
-                    Text("Введите адрес устройства и его community. SNMP нужно заранее включить в настройках устройства и разрешить чтение. Поддерживаются версии v1 и v2c; программа только читает и ничего не меняет."))
+                    Text("Введите адрес устройства и его community, а для SNMPv3 — пользователя и пароли. SNMP нужно заранее включить в настройках устройства и разрешить чтение. Поддерживаются версии v1, v2c и v3; программа только читает и ничего не меняет."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -295,5 +309,23 @@ struct SnmpView: View {
             TableColumn("Ошибки") { p in Text(SnmpModel.count(p.errors, p.newErrors)).monospacedDigit().foregroundStyle(p.newErrors > 0 ? Color.red : .primary) }.width(min: 70, ideal: 85)
             TableColumn("Отброшено") { p in Text(SnmpModel.count(p.drops, p.newDrops)).monospacedDigit().foregroundStyle(p.newDrops > 0 ? Color.orange : .primary) }.width(min: 70, ideal: 90)
         }
+    }
+}
+
+/// Пользователь, проверка и шифрование SNMPv3 одной строкой.
+struct SnmpV3Row: View {
+    @Binding var access: SnmpV3
+    var submit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            TextField("пользователь", text: $access.user).font(.system(.body, design: .monospaced)).frame(minWidth: 90)
+            Picker("Проверка", selection: $access.auth) { ForEach(SnmpV3.Auth.allCases) { Text($0.title).tag($0) } }.fixedSize()
+            SecureField("пароль проверки", text: $access.authPass).frame(minWidth: 90).disabled(access.auth == .none)
+            Picker("Шифрование", selection: Binding(get: { access.cipher }, set: { access.priv = $0 })) { ForEach(SnmpV3.Priv.allCases) { Text($0.title).tag($0) } }.fixedSize().disabled(access.auth == .none)
+            SecureField("пароль шифрования", text: $access.privPass).frame(minWidth: 90).disabled(access.cipher == .none)
+        }
+        .textFieldStyle(.roundedBorder).onSubmit(submit)
+        .help("Те же значения, что заданы пользователю SNMPv3 на устройстве. Пароли не сохраняются после закрытия программы.")
     }
 }

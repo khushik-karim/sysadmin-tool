@@ -17,8 +17,10 @@ enum ConfigText {
     static func lines(_ s: String) -> [String] {
         var l = s.components(separatedBy: "\n")
         if l.last == "" { l.removeLast() }
-        return l.filter { volatile.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) == nil }
+        return l.filter { !isVolatile($0) }
     }
+
+    static func isVolatile(_ s: String) -> Bool { volatile.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
 
     private static let refusal = try! NSRegularExpression(pattern: "^\\s*(% ?(invalid|unknown|incomplete|ambiguous|authorization|unrecognized)|bad command|syntax error|expected |error:|unknown action|command fail|.*(command )?not found$|.*permission denied)", options: .caseInsensitive)
 

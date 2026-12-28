@@ -27,7 +27,7 @@ import java.util.Locale
 import java.util.UUID
 
 /** Один опрос устройства для слежения. Блокирует поток: вызывать не из главного и по одному. */
-class SnmpProbe(private val host: String, private val port: Int, private val community: String, private val v2: Boolean) {
+class SnmpProbe(private val host: String, private val port: Int, private val community: String, private val v2: Boolean, private val v3: SnmpV3? = null) {
     class Port(val name: String, val up: Boolean, val load: Double?, val errors: Long)
     class Reading(val name: String = "", val cpu: Double? = null, val sensors: List<SnmpSensor> = emptyList(), val ports: List<Port> = emptyList(), val time: Long = System.currentTimeMillis())
 
@@ -42,7 +42,7 @@ class SnmpProbe(private val host: String, private val port: Int, private val com
         try {
             val d = dev ?: run {
                 val a = try { InetAddress.getAllByName(host).let { l -> l.find { it is Inet4Address } ?: l.first() } } catch (_: Exception) { throw SnmpException("Не удалось найти адрес узла $host") }
-                SnmpDevice(SnmpClient(a, port, community, v2).also { client = it }).also { dev = it }
+                SnmpDevice(SnmpClient(a, port, community, v2, v3 = v3).also { client = it }).also { dev = it }
             }
             if (ports.isEmpty()) ports = d.ports()
             val k = d.counters(); val t = d.readAt; val info = d.info(); val read = System.nanoTime() / 1_000_000
@@ -84,6 +84,8 @@ data class SnmpWatched(
     val skip: String = "",
     /** О чём уже сообщили: ключ → текст. */
     val active: Map<String, String> = emptyMap(),
+    /** Есть — опрос по SNMPv3. */
+    val v3: SnmpV3? = null,
 ) {
     val title get() = name.ifEmpty { host }
     val skipped get() = skip.lowercase().split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
@@ -114,7 +116,7 @@ class SnmpWatch private constructor(private val ctx: Context, private val scope:
             val a = o.optJSONObject("active")
             add(SnmpWatched(o.getString("id"), o.optString("name"), o.getString("host"), o.optString("community"), o.optBoolean("v2", true), o.optBoolean("on", true),
                 o.optInt("load", 80), o.optInt("errors", 100), o.optInt("temp", 70), o.optInt("cpu", 90), o.optString("skip"),
-                a?.keys()?.asSequence()?.associateWith { a.getString(it) } ?: emptyMap()))
+                a?.keys()?.asSequence()?.associateWith { a.getString(it) } ?: emptyMap(), o.optJSONObject("v3")?.let { SnmpV3.of(it) }))
         }
     }
     val states = mutableStateMapOf<String, State>()
@@ -135,7 +137,8 @@ class SnmpWatch private constructor(private val ctx: Context, private val scope:
 
     /** Текст ошибки или null. */
     fun save(device: SnmpWatched): String? {
-        var d = device.copy(name = LanSpeed.clean(device.name), host = device.host.trim(), community = device.community.ifEmpty { "public" }, skip = device.skip.take(500))
+        var d = device.copy(name = LanSpeed.clean(device.name), host = device.host.trim(), community = device.community.ifEmpty { "public" }, skip = device.skip.take(500), v3 = device.v3?.let { it.copy(user = it.user.trim()) })
+        d.v3?.problem?.let { return it }
         if (split(d.host) == null) return "Проверьте адрес: например, 192.168.1.1"
         if (devices.any { it.host == d.host && it.id != d.id }) return "Устройство с таким адресом уже есть в списке"
         if (d.load !in 0..100 || d.cpu !in 0..100 || d.temp !in 0..150 || d.errors !in 0..1_000_000) return "Проверьте пороги: проценты от 0 до 100, температура до 150 °C"
@@ -155,7 +158,7 @@ class SnmpWatch private constructor(private val ctx: Context, private val scope:
 
     private fun store() = prefs.setObjects("snmpwatch.list", devices.map {
         JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("community", it.community).put("v2", it.v2).put("on", it.on)
-            .put("load", it.load).put("errors", it.errors).put("temp", it.temp).put("cpu", it.cpu).put("skip", it.skip).put("active", JSONObject(it.active))
+            .put("load", it.load).put("errors", it.errors).put("temp", it.temp).put("cpu", it.cpu).put("skip", it.skip).put("active", JSONObject(it.active)).put("v3", it.v3?.json())
     })
 
     private fun apply(id: String, changes: List<Change>, drop: Set<String> = emptySet()) {
@@ -180,7 +183,7 @@ class SnmpWatch private constructor(private val ctx: Context, private val scope:
         if (d.id in busy) return
         busy += d.id
         try {
-            val p = probes.getOrPut(d.id) { SnmpProbe(h, port, d.community, d.v2) }
+            val p = probes.getOrPut(d.id) { SnmpProbe(h, port, d.community, d.v2, d.v3) }
             var error: String? = null
             val r = withContext(Dispatchers.IO) {
                 try { p.round() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = if (e is SnmpException) e.message else "Ошибка опроса: ${e.message}"; null }

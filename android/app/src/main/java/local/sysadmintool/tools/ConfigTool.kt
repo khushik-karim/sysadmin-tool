@@ -21,16 +21,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -58,14 +62,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import local.sysadmintool.core.ConfigDevice
 import local.sysadmintool.core.ConfigKind
+import local.sysadmintool.core.ConfigSearch
 import local.sysadmintool.core.ConfigText
 import local.sysadmintool.core.ConfigWatch
 import local.sysadmintool.core.RTone
 import local.sysadmintool.core.Report
+import local.sysadmintool.core.SecurityRules
 import local.sysadmintool.core.cell
 import local.sysadmintool.core.rememberNotificationRequest
 import local.sysadmintool.ui.ChoiceRow
@@ -80,6 +87,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private class Hit(val device: ConfigDevice, val entry: ConfigSearch.Entry)
+private const val MAX_HITS = 300
+
 private fun time(ms: Long) = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.ROOT).format(Date(ms))
 
 /** Копии конфигураций: список устройств, а по нажатию — версии и что изменилось. */
@@ -88,16 +98,49 @@ fun ConfigScreen(w: ConfigWatch) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ConfigDevice?>(null) }
     var removing by remember { mutableStateOf<ConfigDevice?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var word by rememberSaveable { mutableStateOf(false) }
+    /** Строка, которую открыли из поиска. */
+    var line by rememberSaveable { mutableStateOf(0) }
+    val ctx = LocalContext.current
+    val hits by produceState<List<Hit>?>(null, query, word, w.versions.toMap()) {
+        value = null
+        if (query.isBlank()) return@produceState
+        delay(250)
+        val list = w.devices.mapNotNull { d -> w.versions[d.id]?.firstOrNull()?.let { d to it } }; val q = query
+        value = withContext(Dispatchers.IO) {
+            val rules = SecurityRules.get(ctx)
+            list.flatMap { (d, v) -> val t = w.text(v); ConfigSearch.find(q, word, ConfigSearch.entries(ConfigSearch.kind(d.kind.id, t, rules), t)).map { Hit(d, it) } }
+        }
+    }
     val ask = rememberNotificationRequest { }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant; val small = MaterialTheme.typography.bodySmall
     val shown = w.devices.firstOrNull { it.id == open }
     if (shown != null) {
         BackHandler { open = null }
-        History(w, shown) { open = null }
+        History(w, shown, line) { open = null }
     } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (w.versions.values.any { it.isNotEmpty() }) SectionCard("Поиск по всем настройкам") {
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Адрес, VLAN, пользователь…") }, singleLine = true,
+                trailingIcon = if (query.isEmpty()) null else ({ IconButton({ query = "" }) { Icon(Icons.Filled.Close, "Очистить") } }))
+            Row(Modifier.fillMaxWidth().clickable { word = !word }, verticalAlignment = Alignment.CenterVertically) { Checkbox(word, { word = it }); Text("Слово целиком: 192.168.1.1 не найдёт 192.168.1.10", style = small) }
+            hits?.let { l ->
+                Text(if (l.isEmpty()) "Ничего не найдено" else "Найдено строк: ${l.size}, устройств: ${l.distinctBy { it.device.id }.size}" + if (l.size > MAX_HITS) ", показаны первые $MAX_HITS" else "", style = small, color = muted)
+                l.take(MAX_HITS).groupBy { it.device.id }.values.forEach { g ->
+                    HorizontalDivider()
+                    Text(g[0].device.title, style = MaterialTheme.typography.titleSmall)
+                    g.forEach { h ->
+                        Column(Modifier.fillMaxWidth().clickable { line = h.entry.n; open = h.device.id }.padding(vertical = 4.dp)) {
+                            Text("строка ${h.entry.n}" + if (h.entry.section.isEmpty()) "" else " · ${h.entry.section}", style = small, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(h.entry.text, fontFamily = Mono, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
         SectionCard("Устройства") {
             if (w.devices.isEmpty()) Text("Добавьте роутер или коммутатор с включённым SSH: программа заберёт его настройки, сохранит версии и покажет, что изменилось. Лучше завести на нём отдельного пользователя только с правом чтения.", style = small, color = muted)
-            w.devices.forEach { d -> DeviceRow(w, d, { open = d.id }, { editing = d }, { removing = d }); HorizontalDivider() }
+            w.devices.forEach { d -> DeviceRow(w, d, { line = 0; open = d.id }, { editing = d }, { removing = d }); HorizontalDivider() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ editing = ConfigDevice() }) { Text("Добавить") }
                 if (w.devices.isNotEmpty()) Button({ w.checkAll() }, enabled = w.busy.isEmpty()) { Text("Снять все") }
@@ -150,25 +193,40 @@ private fun DeviceRow(w: ConfigWatch, d: ConfigDevice, open: () -> Unit, edit: (
 }
 
 @Composable
-private fun History(w: ConfigWatch, d: ConfigDevice, back: () -> Unit) {
+private fun History(w: ConfigWatch, d: ConfigDevice, line: Int, back: () -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     val list = w.versions[d.id].orEmpty()
     var picked by remember(d.id) { mutableStateOf<ConfigWatch.Version?>(null) }
     val v = picked?.takeIf { it in list } ?: list.firstOrNull()
-    var whole by rememberSaveable { mutableStateOf(false) }
+    /** 0 — изменения, 1 — целиком, 2 — сравнение с другим устройством. */
+    var mode by rememberSaveable { mutableStateOf(if (line > 0) 1 else 0) }
+    val whole = mode == 1
+    val partners = w.devices.filter { it.id != d.id && it.kind == d.kind && !w.versions[it.id].isNullOrEmpty() }
+    var otherId by rememberSaveable { mutableStateOf<String?>(null) }
+    val other = partners.firstOrNull { it.id == otherId }; val otherVersion = other?.let { w.versions[it.id]?.firstOrNull() }
+    var others by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     val old = v?.let { w.previous(d.id, it) }
-    val lines by produceState(emptyList<ConfigText.Line>(), v, old, whole) {
+    var compared by remember { mutableStateOf("") }
+    val scroll = rememberLazyListState()
+    val lines by produceState(emptyList<ConfigText.Line>(), v, old, mode, otherVersion) {
         value = withContext(Dispatchers.IO) {
             when {
                 v == null -> emptyList()
+                mode == 2 -> if (otherVersion == null) emptyList() else {
+                    val a = w.text(v); val b = w.text(otherVersion); val k = ConfigSearch.kind(d.kind.id, a, SecurityRules.get(ctx))
+                    val r = ConfigSearch.compare(ConfigSearch.entries(k, a), ConfigSearch.entries(k, b))
+                    compared = if (r.lines.isEmpty()) "Настройки одинаковые" else "Одинаково: ${r.same} · − только здесь: ${r.onlyA} · + только у «${other.title}»: ${r.onlyB}"
+                    r.lines
+                }
                 whole -> w.text(v).removeSuffix("\n").split('\n').map { ConfigText.Line(ConfigText.Kind.SAME, it) }
                 old != null -> ConfigText.hunks(ConfigText.diff(ConfigText.lines(w.text(old)), ConfigText.lines(w.text(v))))
                 else -> emptyList()
             }
         }
     }
+    LaunchedEffect(lines, line) { if (line > 0 && whole && v == list.firstOrNull() && line <= lines.size) scroll.scrollToItem(maxOf(0, line - 4)) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null && v != null) scope.launch {
             note = withContext(Dispatchers.IO) { try { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(w.text(v).toByteArray()) }; "Сохранено" } catch (e: IOException) { "Не удалось сохранить: ${e.message}" } }
@@ -176,7 +234,7 @@ private fun History(w: ConfigWatch, d: ConfigDevice, back: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "К списку устройств") }
+            IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, if (line > 0) "К результатам" else "К списку устройств") }
             Text(d.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (v == null) { Text("Копий пока нет", color = MaterialTheme.colorScheme.onSurfaceVariant); return@Column }
@@ -184,12 +242,17 @@ private fun History(w: ConfigWatch, d: ConfigDevice, back: () -> Unit) {
             OutlinedButton({ menu = true }) { Text("Версия от ${time(v.date)}") }
             DropdownMenu(menu, { menu = false }) { list.forEach { x -> DropdownMenuItem({ Text(time(x.date)) }, { picked = x; menu = false; note = null }) } }
         }
-        ChoiceRow("", listOf(false to "Изменения", true to "Целиком"), whole) { whole = it }
+        ChoiceRow("", listOf(0 to "Изменения", 1 to "Целиком", 2 to "С другим"), mode) { mode = it; note = null }
+        if (mode == 2 && partners.isNotEmpty()) Box {
+            OutlinedButton({ others = true }) { Text(other?.title ?: "Выберите устройство") }
+            DropdownMenu(others, { others = false }) { partners.forEach { p -> DropdownMenuItem({ Text(p.title) }, { otherId = p.id; others = false }) } }
+        }
         val (add, del) = ConfigText.counts(lines)
-        Text(note ?: if (whole) "Строк: ${lines.size}" else if (old == null) "Первая копия, сравнивать не с чем" else "Добавлено: $add, убрано: $del", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.small).horizontalScroll(rememberScrollState()).padding(8.dp)) {
-            items(lines) { l ->
+        Text(note ?: if (mode == 2) (if (partners.isEmpty()) "Нужно второе устройство того же типа со снятой копией" else if (other == null) "" else compared) else if (whole) "Строк: ${lines.size}" else if (old == null) "Первая копия, сравнивать не с чем" else "Добавлено: $add, убрано: $del", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.small).horizontalScroll(rememberScrollState()).padding(8.dp), scroll) {
+            itemsIndexed(lines) { i, l ->
                 Text(when (l.kind) { ConfigText.Kind.ADD -> "+ "; ConfigText.Kind.DEL -> "− "; ConfigText.Kind.GAP -> ""; else -> "  " } + l.text, fontFamily = Mono, fontSize = 12.sp, softWrap = false,
+                    modifier = if (whole && i + 1 == line && v == list.firstOrNull()) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier,
                     color = when (l.kind) { ConfigText.Kind.ADD -> Green; ConfigText.Kind.DEL -> Red; ConfigText.Kind.GAP -> MaterialTheme.colorScheme.onSurfaceVariant; else -> MaterialTheme.colorScheme.onSurface })
             }
         }

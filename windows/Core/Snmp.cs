@@ -4,13 +4,15 @@ using System.Text;
 
 namespace SysAdminTool.Core;
 
-// SNMP v1 и v2c без сторонних библиотек: только чтение (GET, GETNEXT, GETBULK).
+// SNMP v1, v2c и v3 без сторонних библиотек: только чтение (GET, GETNEXT, GETBULK).
 
 public sealed class SnmpException(string message) : Exception(message)
 {
+    /// <summary>Повреждённый пакет: его пропускают и ждут следующий.</summary>
+    public bool Damaged { get; private init; }
     public static SnmpException NoAnswer() => new("Устройство не ответило по SNMP. Проверьте, что SNMP на нём включён, community и версия указаны верно, а опрос с этого адреса разрешён: при неверной community устройства обычно молчат.");
     public static SnmpException Refused() => new("На устройстве не работает SNMP: порт закрыт");
-    public static SnmpException Bad() => new("Устройство прислало непонятный ответ");
+    public static SnmpException Bad() => new("Устройство прислало непонятный ответ") { Damaged = true };
 }
 
 /// <summary>Значение объекта: число (Signed или Unsigned) или байты. None — такого объекта нет.</summary>
@@ -74,6 +76,7 @@ public static class Ber
     {
         int _i = from;
         public readonly bool More => _i < to;
+        public readonly int Position => _i;
         public readonly ReadOnlySpan<byte> Rest => d.AsSpan(_i, to - _i);
 
         /// <summary>Тег и содержимое; указатель переходит за элемент.</summary>
@@ -140,16 +143,19 @@ public sealed class SnmpClient : IDisposable
 
     readonly Socket _s;
     readonly byte[] _community;
+    readonly SnmpUsm? _usm;
     readonly CancellationToken _ct;
     readonly byte[] _buf = new byte[65536];
     int _id = Random.Shared.Next(1, 0x3fffffff);
+    /// <summary>Групповые запросы есть в v2c и v3.</summary>
     public bool V2 { get; }
     public int TimeoutMs { get; init; } = 2000;
     public int Tries { get; init; } = 3;
 
-    public SnmpClient(IPAddress host, int port, string community, bool v2, CancellationToken ct)
+    public SnmpClient(IPAddress host, int port, string community, bool v2, CancellationToken ct, SnmpV3? v3 = null)
     {
-        V2 = v2; _ct = ct;
+        V2 = v2 || v3 != null; _ct = ct;
+        if (v3 != null) _usm = new SnmpUsm(v3);
         _community = Encoding.UTF8.GetBytes(community);
         _s = new Socket(host.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
         // Connect: система пропустит ответы только с этого адреса.
@@ -169,12 +175,14 @@ public sealed class SnmpClient : IDisposable
         var binds = oids.SelectMany(o => Ber.Tlv(0x30, [.. Ber.Oid(o), 5, 0])).ToArray();
         // для GETBULK это non-repeaters и max-repetitions
         byte[] body = [.. Ber.Int(_id), .. Ber.Int(0), .. Ber.Int(maxRep), .. Ber.Tlv(0x30, binds)];
-        var msg = Ber.Tlv(0x30, [.. Ber.Int(V2 ? 1 : 0), .. Ber.Tlv(4, _community), .. Ber.Tlv(pdu, body)]);
-        var refused = false;
+        var data = Ber.Tlv(pdu, body);
+        byte[] Message() => _usm?.Seal(data, _id) ?? Ber.Tlv(0x30, [.. Ber.Int(V2 ? 1 : 0), .. Ber.Tlv(4, _community), .. data]);
+        var refused = false; var fixes = 0;
         for (var t = 0; t < Tries; t++)
         {
             _ct.ThrowIfCancellationRequested();
-            try { _s.Send(msg); }
+            if (t > 0 && _usm is { Ambiguous: true }) _usm.Flip();
+            try { _s.Send(Message()); }
             catch (SocketException e) { refused |= IsRefused(e); Thread.Sleep(200); continue; }
             var until = Environment.TickCount64 + TimeoutMs;
             while (true)
@@ -191,21 +199,39 @@ public sealed class SnmpClient : IDisposable
                 catch (SocketException e) { if (IsRefused(e)) { refused = true; break; } continue; }
                 refused = false;
                 // Чужой, опоздавший или повреждённый пакет пропускаем.
-                try { var r = Decode(_buf[..n]); if (r.Id == _id) return (r.Error, r.Rows); }
-                catch (SnmpException) { }
+                Ber.Reader? answer; var again = false;
+                if (_usm == null) { try { answer = Pdu(_buf[..n]); } catch (SnmpException) { continue; } }
+                else
+                {
+                    try { (answer, again) = _usm.Open(_buf[..n], _id); }
+                    catch (SnmpException e) when (e.Damaged) { continue; }
+                }
+                if (again)
+                {
+                    // Узел сообщил свой номер или часы: повторяем запрос уже с ними.
+                    if (++fixes > 5) throw new SnmpException("Не удалось согласовать время с устройством по SNMPv3");
+                    try { _s.Send(Message()); } catch (SocketException) { break; }
+                    until = Environment.TickCount64 + TimeoutMs;
+                }
+                else if (answer is { } p)
+                    try { var r = Decode(p); if (r.Id == _id) return (r.Error, r.Rows); } catch (SnmpException) { }
             }
         }
-        throw refused ? SnmpException.Refused() : SnmpException.NoAnswer();
+        throw refused ? SnmpException.Refused() : _usm?.Silence() ?? SnmpException.NoAnswer();
     }
 
     static bool IsRefused(SocketException e) => e.SocketErrorCode is SocketError.ConnectionRefused or SocketError.ConnectionReset;
 
-    public static (long Id, int Error, List<Row> Rows) Decode(byte[] d)
+    static Ber.Reader Pdu(byte[] d)
     {
         var top = new Ber.Reader(d, 0, d.Length);
         var m = top.Expect(0x30);
         m.Expect(2); m.Expect(4);
-        var p = m.Expect(0xA2);
+        return m.Expect(0xA2);
+    }
+
+    static (long Id, int Error, List<Row> Rows) Decode(Ber.Reader p)
+    {
         long id = p.Expect(2).Signed; var err = (int)p.Expect(2).Signed;
         p.Expect(2);
         var list = p.Expect(0x30);
@@ -252,7 +278,7 @@ public sealed class SnmpClient : IDisposable
             var (error, rows) = V2 ? Request(0xA5, [cur], rep) : Request(0xA1, [cur]);
             if (error == 1 && V2 && rep > 1) { rep /= 2; continue; } // ответ не поместился в пакет
             if (error == 2) break;                                    // v1: дальше ничего нет
-            if (error != 0) throw new SnmpException($"Устройство отклонило запрос, код {error}");
+            if (error != 0) throw new SnmpException(error == 16 ? "Пользователю SNMPv3 не разрешено чтение: проверьте его права на устройстве" : $"Устройство отклонило запрос, код {error}");
             if (rows.Count == 0) break;
             foreach (var row in rows)
             {

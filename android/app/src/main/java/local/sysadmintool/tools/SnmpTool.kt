@@ -33,7 +33,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -58,6 +65,9 @@ import local.sysadmintool.core.SnmpMath
 import local.sysadmintool.core.SnmpPoint
 import local.sysadmintool.core.SnmpPort
 import local.sysadmintool.core.SnmpSensor
+import local.sysadmintool.core.SnmpAuth
+import local.sysadmintool.core.SnmpPriv
+import local.sysadmintool.core.SnmpV3
 import local.sysadmintool.core.SnmpWatch
 import local.sysadmintool.core.SnmpWatched
 import local.sysadmintool.core.Validator
@@ -87,7 +97,10 @@ class SnmpState(ctx: Context, private val scope: CoroutineScope) {
     var host by mutableStateOf(prefs.string("snmp.host").orEmpty())
     /** Работает как пароль, поэтому на диск не сохраняется. */
     var community by mutableStateOf("public")
-    var v2 by mutableStateOf(prefs.bool("snmp.v2", true))
+    /** 1, 2 (v2c) или 3. */
+    var version by mutableStateOf(prefs.long("snmp.version", if (prefs.bool("snmp.v2", true)) 2 else 1).toInt())
+    /** Пароли на диск не сохраняются, как и community. */
+    var v3 by mutableStateOf(SnmpV3(prefs.string("snmp.v3.user").orEmpty(), SnmpV3.auth(prefs.string("snmp.v3.auth")), priv = SnmpV3.priv(prefs.string("snmp.v3.priv"))))
     var interval by mutableStateOf(prefs.long("snmp.interval", 10).toInt())
         private set
     var onlyUp by mutableStateOf(true)
@@ -122,7 +135,7 @@ class SnmpState(ctx: Context, private val scope: CoroutineScope) {
     /** Новое устройство для слежения: то, что введено для опроса. */
     fun watchDraft(): SnmpWatched {
         val h = host.trim()
-        return if (h.isEmpty() || watch.find(h) != null) SnmpWatched() else SnmpWatched(name = if (target == h) info?.name.orEmpty() else "", host = h, community = community, v2 = v2)
+        return if (h.isEmpty() || watch.find(h) != null) SnmpWatched() else SnmpWatched(name = if (target == h) info?.name.orEmpty() else "", host = h, community = community, v2 = version != 1, v3 = v3.takeIf { version == 3 })
     }
 
     fun stop() {
@@ -135,23 +148,27 @@ class SnmpState(ctx: Context, private val scope: CoroutineScope) {
     fun start() {
         stop()
         val (h, port) = SnmpWatch.split(host) ?: run { failed = true; status = "Введите адрес устройства, например 192.168.1.1"; return }
-        val comm = community.ifEmpty { "public" }; val ver = v2
+        val comm = community.ifEmpty { "public" }; val ver = version != 1
+        v3 = v3.copy(user = v3.user.trim())
+        val access = v3.takeIf { version == 3 }
+        access?.problem?.let { failed = true; status = it; return }
         target = host.trim()
-        prefs.setString("snmp.host", target); prefs.setBool("snmp.v2", ver)
+        prefs.setString("snmp.host", target); prefs.setLong("snmp.version", version.toLong())
+        access?.let { prefs.setString("snmp.v3.user", it.user); prefs.setString("snmp.v3.auth", it.auth.id); prefs.setString("snmp.v3.priv", it.priv.id) }
         info = null; ports = emptyList(); sensors = emptyList(); selected = null
         running = true; failed = false
         status = "Подключаюсь к $target…"
         job = scope.launch {
-            try { run(h, port, comm, ver) }
+            try { run(h, port, comm, ver, access) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { failed = true; running = false; status = if (e is SnmpException) e.message!! else "Ошибка опроса: ${e.message}" }
         }
     }
 
-    private suspend fun run(h: String, port: Int, comm: String, ver: Boolean) = kotlinx.coroutines.coroutineScope {
+    private suspend fun run(h: String, port: Int, comm: String, ver: Boolean, access: SnmpV3?) = kotlinx.coroutines.coroutineScope {
         suspend fun <T> work(f: () -> T): T = withContext(Dispatchers.IO) { f() }.also { ensureActive() }
         val addr = work { try { InetAddress.getAllByName(h).let { l -> l.find { it is Inet4Address } ?: l.first() } } catch (e: Exception) { throw SnmpException("Не удалось найти адрес узла $h") } }
-        val c = work { SnmpClient(addr, port, comm, ver) }
+        val c = work { SnmpClient(addr, port, comm, ver, v3 = access) }
         client = c
         try {
             val dev = SnmpDevice(c)
@@ -262,11 +279,13 @@ fun SnmpScreen(s: SnmpState) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HostField(s.host, { s.host = it }, "Адрес устройства", Modifier.fillMaxWidth()) { s.start() }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(s.community, { s.community = it }, label = { Text("Community") }, singleLine = true, modifier = Modifier.weight(1f),
+                    if (s.version == 3) HostField(s.v3.user, { s.v3 = s.v3.copy(user = it) }, "Пользователь", Modifier.weight(1f)) { s.start() }
+                    else OutlinedTextField(s.community, { s.community = it }, label = { Text("Community") }, singleLine = true, modifier = Modifier.weight(1f),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono))
                     RunButton(s.running, { s.start() }, { s.stop() })
                 }
-                ChoiceRow("Версия", listOf(true to "v2c", false to "v1"), s.v2) { s.v2 = it }
+                if (s.version == 3) SnmpV3Fields(s.v3) { s.v3 = it }
+                ChoiceRow("Версия", listOf(3 to "v3", 2 to "v2c", 1 to "v1"), s.version) { s.version = it }
                 ChoiceRow("Интервал", listOf(5, 10, 30, 60).map { it to "$it с" }, s.interval) { s.changeInterval(it) }
                 if (s.status.isNotEmpty()) Text(s.status, style = MaterialTheme.typography.bodySmall, color = if (s.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -276,7 +295,7 @@ fun SnmpScreen(s: SnmpState) {
         if (i == null) {
             item {
                 SectionCard("Опрос по SNMP") {
-                    Text("Введите адрес устройства и его community. SNMP нужно заранее включить в настройках устройства и разрешить чтение. Поддерживаются версии v1 и v2c; программа только читает и ничего не меняет.",
+                    Text("Введите адрес устройства и его community, а для SNMPv3 — пользователя и пароли. SNMP нужно заранее включить в настройках устройства и разрешить чтение. Поддерживаются версии v1, v2c и v3; программа только читает и ничего не меняет.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -377,6 +396,30 @@ private fun PortChart(p: SnmpPort) {
                     drawPath(path, c, style = Stroke(width = 4f))
                 }
             }
+        }
+    }
+}
+
+/** Проверка и шифрование SNMPv3. */
+@Composable
+fun SnmpV3Fields(a: SnmpV3, change: (SnmpV3) -> Unit) {
+    @Composable
+    fun Pick(label: String, now: String, options: List<Pair<String, SnmpV3>>) {
+        var open by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("$label: $now") }
+            DropdownMenu(open, { open = false }) { options.forEach { (t, v) -> DropdownMenuItem({ Text(t) }, { open = false; change(v) }) } }
+        }
+    }
+    @Composable
+    fun Pass(label: String, v: String, set: (String) -> Unit) = OutlinedTextField(v, set, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Pick("Проверка", a.auth.title, SnmpAuth.entries.map { it.title to a.copy(auth = it) })
+        if (a.auth != SnmpAuth.NONE) {
+            Pass("Пароль проверки", a.authPass) { change(a.copy(authPass = it)) }
+            Pick("Шифрование", a.priv.title, SnmpPriv.entries.map { it.title to a.copy(priv = it) })
+            if (a.priv != SnmpPriv.NONE) Pass("Пароль шифрования", a.privPass) { change(a.copy(privPass = it)) }
         }
     }
 }
