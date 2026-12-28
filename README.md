@@ -59,7 +59,7 @@
     <td align="center">Мониторинг</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/mac-certs.png" alt="Сроки сертификатов: сколько дней осталось, издатель и ошибки доверия"></td>
+    <td><img src="docs/screenshots/mac-certs.png" alt="Сроки сертификатов и регистрации доменов: сколько дней осталось, издатель и ошибки доверия"></td>
     <td><img src="docs/screenshots/mac-propagation.png" alt="Распространение DNS: ответы 21 публичного DNS-сервера для example.com"></td>
   </tr>
   <tr>
@@ -116,9 +116,17 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/mac-lan.png" alt="Сканер LAN: проверка сети каждый час, найдено новое устройство"></td>
+    <td><img src="docs/screenshots/mac-configs.png" alt="Копии конфигураций: версии настроек роутера, добавленные и убранные строки"></td>
   </tr>
   <tr>
     <td align="center">Новые устройства в сети</td>
+    <td align="center">Копии конфигураций</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-digest.png" alt="Сводка в Telegram: каждый день в 09:00, в настройках мониторинга"></td>
+  </tr>
+  <tr>
+    <td align="center">Сводка в Telegram</td>
   </tr>
 </table>
 
@@ -150,7 +158,7 @@
     <td align="center">Мониторинг</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/android-certs.png" width="260" alt="Сроки сертификатов: дни до окончания и ошибки"></td>
+    <td><img src="docs/screenshots/android-certs.png" width="260" alt="Сроки сертификатов и регистрации доменов: дни до окончания и ошибки"></td>
     <td><img src="docs/screenshots/android-propagation.png" width="260" alt="Распространение DNS по публичным серверам"></td>
     <td><img src="docs/screenshots/android-dnsbl.png" width="260" alt="Спам-списки: проверка домена gmail.com"></td>
   </tr>
@@ -182,10 +190,20 @@
   <tr>
     <td><img src="docs/screenshots/android-snmpwatch.png" width="260" alt="Слежение по SNMP: у коммутатора превышен порог загрузки порта, остальные устройства в норме"></td>
     <td><img src="docs/screenshots/android-lan.png" width="260" alt="Сканер LAN: проверка сети каждый час, найдено новое устройство"></td>
+    <td><img src="docs/screenshots/android-configs.png" width="260" alt="Копии конфигураций: устройства, число версий и состояние"></td>
   </tr>
   <tr>
     <td align="center">Слежение по порогам SNMP</td>
     <td align="center">Новые устройства в сети</td>
+    <td align="center">Копии конфигураций</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/android-configdiff.png" width="260" alt="Что изменилось в настройках роутера: добавленные и убранные строки"></td>
+    <td><img src="docs/screenshots/android-digest.png" width="260" alt="Сводка в Telegram: каждый день в 09:00, в настройках мониторинга"></td>
+  </tr>
+  <tr>
+    <td align="center">Что изменилось в настройках</td>
+    <td align="center">Сводка в Telegram</td>
   </tr>
 </table>
 
@@ -209,7 +227,7 @@
     <td align="center">Проверка почты</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/win-certs.png" alt="Сроки сертификатов: сколько дней осталось, издатель и ошибки доверия"></td>
+    <td><img src="docs/screenshots/win-certs.png" alt="Сроки сертификатов и регистрации доменов: сколько дней осталось, издатель и ошибки доверия"></td>
     <td><img src="docs/screenshots/win-propagation.png" alt="Распространение DNS: ответы 21 публичного DNS-сервера для example.com"></td>
   </tr>
   <tr>
@@ -250,9 +268,17 @@
   </tr>
   <tr>
     <td><img src="docs/screenshots/win-lan.png" alt="Сканер LAN: проверка сети каждый час, найдено новое устройство"></td>
+    <td><img src="docs/screenshots/win-configs.png" alt="Копии конфигураций: версии настроек роутера, добавленные и убранные строки"></td>
   </tr>
   <tr>
     <td align="center">Новые устройства в сети</td>
+    <td align="center">Копии конфигураций</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/win-digest.png" width="400" alt="Сводка в Telegram: каждый день в 09:00, в настройках мониторинга"></td>
+  </tr>
+  <tr>
+    <td align="center">Сводка в Telegram</td>
   </tr>
 </table>
 
