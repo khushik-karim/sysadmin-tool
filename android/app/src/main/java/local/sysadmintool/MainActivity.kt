@@ -110,6 +110,8 @@ import local.sysadmintool.tools.SpeedTestScreen
 import local.sysadmintool.tools.SpeedTestState
 import local.sysadmintool.tools.CertsScreen
 import local.sysadmintool.tools.CertsState
+import local.sysadmintool.tools.ConfigScreen
+import local.sysadmintool.tools.report
 import local.sysadmintool.tools.MonitorScreen
 import local.sysadmintool.tools.MonitorState
 import local.sysadmintool.tools.DnsblScreen
@@ -132,6 +134,7 @@ import local.sysadmintool.tools.ZoneScreen
 import local.sysadmintool.tools.ZoneState
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Router
@@ -188,12 +191,13 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     PROPAGATION("Распространение DNS", "Запись у 21 DNS-сервера в разных странах", Icons.Filled.Public, "DNS и веб"),
     ZONE("Проверка DNS-зоны", "NS, делегирование, SOA, AXFR, DNSSEC, CAA", Icons.Filled.Dns, "DNS и веб"),
     HTTP("HTTP / SSL", "Ответ, заголовки, тайминги, сертификаты", Icons.Filled.Security, "DNS и веб"),
-    CERTS("Сроки сертификатов", "Окончание SSL-сертификатов, предупреждения", Icons.Filled.EventAvailable, "DNS и веб"),
+    CERTS("Сроки сертификатов", "Окончание SSL-сертификатов и регистрации доменов", Icons.Filled.EventAvailable, "DNS и веб"),
     MAIL("Проверка почты", "MX, SPF, DKIM, DMARC домена", Icons.Filled.MarkEmailRead, "DNS и веб"),
     DNSBL("Спам-списки", "Почтовый сервер или домен в чёрных списках", Icons.Filled.Block, "DNS и веб"),
     IPCALC("IP калькулятор", "Подсети IPv4 / IPv6", Icons.Filled.Calculate, "Утилиты"),
     WOL("Wake-on-LAN", "Включение компьютеров по сети", Icons.Filled.PowerSettingsNew, "Утилиты"),
     CONVERTERS("Конвертеры", "Base64, хэши, JWT, время, пароли, UUID", Icons.Filled.SwapHoriz, "Утилиты"),
+    CONFIGS("Копии конфигураций", "Настройки роутеров и коммутаторов по SSH", Icons.Filled.FileCopy, "Утилиты"),
     BACKUP("Резервная копия", "Узлы, имена и списки одним файлом", Icons.Filled.Backup, "Утилиты"),
 }
 
@@ -222,7 +226,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val lanspeed = LanSpeedState(app, viewModelScope)
     val dhcp = DhcpState(app)
     val internet = InetState(app, viewModelScope)
-    val certs = CertsState(app, viewModelScope)
+    val certs = CertsState.get(app)
+    val configs = local.sysadmintool.core.ConfigWatch.get(app).also { it.start(); local.sysadmintool.core.Digest.get(app).start() }
     // Общий на всё приложение: в фоне им пользуется служба, когда экранов уже нет.
     val monitor = MonitorState.get(app).also { it.resumeIfNeeded() }
     val dnsbl = DnsblState(app, viewModelScope)
@@ -435,6 +440,7 @@ private fun ToolPane(
                 Tool.PROPAGATION -> PropagationScreen(vm.propagation)
                 Tool.CONVERTERS -> ConvertersScreen(vm.converters)
                 Tool.BACKUP -> BackupScreen(vm.backup)
+                Tool.CONFIGS -> ConfigScreen(vm.configs)
             }
         }
     }
@@ -550,6 +556,7 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.WOL -> { { vm.wol.report() } }
     Tool.CONVERTERS -> null
     Tool.BACKUP -> null
+    Tool.CONFIGS -> { { vm.configs.report() } }
 }
 /** Кнопка «Экспорт»: PDF с графиками (через печать), HTML, текст или «поделиться». */
 @Composable

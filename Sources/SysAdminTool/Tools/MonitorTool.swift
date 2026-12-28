@@ -994,6 +994,7 @@ struct MonitorSettingsSheet: View {
     @ObservedObject var model: MonitorModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var telegram = Telegram.shared
+    @ObservedObject private var digest = Digest.shared
     @AppStorage(Background.key) private var background = false
     @AppStorage(QuietHours.onKey) private var quiet = false
     @AppStorage(QuietHours.fromKey) private var quietFrom = QuietHours.defaultFrom
@@ -1077,6 +1078,15 @@ struct MonitorSettingsSheet: View {
                 Button("Отправить проверку") { Task { await telegram.test() } }
                 if telegram.busy { ProgressView().controlSize(.small) }
             }
+            HStack {
+                Picker("Сводка", selection: $digest.mode) { ForEach(Digest.modes, id: \.0) { Text($0.1).tag($0.0) } }.fixedSize()
+                if digest.mode > 0 {
+                    Text("в")
+                    DatePicker("", selection: time($digest.minute), displayedComponents: .hourAndMinute).labelsHidden()
+                    Button("Прислать сейчас") { telegram.note(digest.text()) }
+                }
+            }
+            if digest.mode > 0 { Text("Одно сообщение: доступность, падения, новые устройства, сертификаты и домены, которые скоро закончатся.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if let s = telegram.status {
                 Text(s).font(.callout).foregroundStyle(telegram.failed ? .orange : .green).fixedSize(horizontal: false, vertical: true)
             }

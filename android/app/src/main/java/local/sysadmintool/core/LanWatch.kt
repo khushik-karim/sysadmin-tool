@@ -40,6 +40,12 @@ class LanWatch private constructor(private val ctx: Context, private val scope: 
     private var waiting: List<String>
         get() = try { JSONArray(prefs.string("lanwatch.waiting") ?: "[]").let { a -> List(a.length()) { a.getString(it) } } } catch (_: org.json.JSONException) { emptyList() }
         set(v) = prefs.setString("lanwatch.waiting", JSONArray(v).toString())
+    /** Найденное за последние 8 дней: для сводки. */
+    val found: List<Pair<Long, String>> get() = prefs.objects("lanwatch.found").orEmpty().map { it.optLong("date") to it.optString("text") }
+    private fun remember(l: List<String>) {
+        val now = System.currentTimeMillis()
+        prefs.setObjects("lanwatch.found", (found.filter { it.first > now - 8 * 86_400_000L } + l.map { now to it }).takeLast(500).map { org.json.JSONObject().put("date", it.first).put("text", it.second) })
+    }
     private var next = 0L
     private var loop: Job? = null
 
@@ -72,7 +78,7 @@ class LanWatch private constructor(private val ctx: Context, private val scope: 
             val fresh = lan.absorb(list, learned)
             val time = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
             status = "$subnet · проверено в $time, " + if (!learned) "запомнено устройств: ${list.size}" else if (fresh.isEmpty()) "новых нет" else "новых: ${fresh.size}"
-            if (learned && fresh.isNotEmpty()) waiting = waiting + fresh.map { line(it) }
+            if (learned && fresh.isNotEmpty()) { val l = fresh.map { line(it) }; waiting = waiting + l; remember(l) }
             learned = true
             announce()
         } finally { busy = false }

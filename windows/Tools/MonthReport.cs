@@ -82,6 +82,21 @@ public sealed partial class MonitorTool
     /// <summary>Средняя доступность: у каждого узла равный вес, сколько бы раз его ни проверяли.</summary>
     static double? Average(IEnumerable<double?> shares) { var s = shares.OfType<double>().ToList(); return s.Count == 0 ? null : s.Average(); }
 
+    /// <summary>Часть сводки о мониторинге; null — узлов нет.</summary>
+    public string? DigestText(DateTime start, DateTime now)
+    {
+        if (_targets.Count == 0) return null;
+        var all = Months(new ReportPeriod("", start, now), now);
+        var seen = all.Where(n => n.Sum.Total > 0).ToList();
+        var s = $"Мониторинг: узлов {_targets.Count}" + (Running ? "" : ", сейчас остановлен");
+        if (Average(seen.Select(n => n.Sum.Share)) is { } a) s += $", доступность {MonitorHistory.Percent(a)}";
+        var bad = all.Where(n => n.Falls > 0).OrderByDescending(n => n.Down).ToList();
+        if (bad.Count > 0) s += $"\n🔴 Падений: {bad.Sum(n => n.Falls)}" + Digest.List(bad.Select(n => $"{n.Target.FullLabel}: {n.Falls}, простой {Fmt.Duration(TimeSpan.FromSeconds(n.Down))}").ToList());
+        else if (seen.Count > 0) s += "\n✅ Падений не было";
+        var down = _targets.Where(t => _status.GetValueOrDefault(t.Id)?.Up == false).Select(t => t.FullLabel).ToList();
+        return Running && down.Count > 0 ? s + "\nСейчас недоступны:" + Digest.List(down) : s;
+    }
+
     static RTone ShareTone(double? s) => s is not { } x ? RTone.Muted : x >= 0.999 ? RTone.Good : x >= 0.95 ? RTone.Warn : RTone.Bad;
     static string Span(double sec) => sec > 0 ? Fmt.Duration(TimeSpan.FromSeconds(sec)) : "—";
 

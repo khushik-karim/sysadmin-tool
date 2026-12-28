@@ -54,6 +54,9 @@ class MonitorService : Service() {
         LanAgents.get(this).start()
         SnmpWatch.get(this).start()
         LanWatch.get(this).start()
+        ConfigWatch.get(this).start()
+        Digest.get(this).start()
+        local.sysadmintool.tools.CertsState.get(this)
         // Об изменениях состояния обычно сообщает экран на Compose. После перезагрузки экрана нет, поэтому рассылаем сами.
         val writes = Channel<Unit>(Channel.CONFLATED)
         observer = Snapshot.registerGlobalWriteObserver { writes.trySend(Unit) }

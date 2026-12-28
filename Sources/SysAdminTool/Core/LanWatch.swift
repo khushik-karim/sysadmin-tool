@@ -20,6 +20,9 @@ final class LanWatch: ObservableObject {
     private var learned: Bool { didSet { UserDefaults.standard.set(learned, forKey: "lanwatch.learned") } }
     private var next = Date.distantPast
     /// Найденное в тихие часы ждёт их конца.
+    struct Found: Codable { var date: Date; var text: String }
+    /// Найденное за последние 8 дней: для сводки.
+    private(set) var found: [Found] = Store.load("lanwatch.found", as: [Found].self) ?? [] { didSet { Store.save("lanwatch.found", found) } }
     private var waiting: [String] { didSet { Store.save("lanwatch.waiting", waiting) } }
 
     private init() {
@@ -82,7 +85,10 @@ final class LanWatch: ObservableObject {
         let fresh = await LANModel.shared.absorb(list, mark: learned)
         let time = Date().formatted(date: .omitted, time: .shortened)
         status = learned ? "\(subnet) · проверено в \(time), " + (fresh.isEmpty ? "новых нет" : "новых: \(fresh.count)") : "\(subnet) · проверено в \(time), запомнено устройств: \(list.count)"
-        if learned, !fresh.isEmpty { waiting += fresh.map(Self.line) }
+        if learned, !fresh.isEmpty {
+            waiting += fresh.map(Self.line)
+            found = Array((found.filter { $0.date > Date().addingTimeInterval(-8 * 86400) } + fresh.map { Found(date: Date(), text: Self.line($0)) }).suffix(500))
+        }
         learned = true
         announce()
     }

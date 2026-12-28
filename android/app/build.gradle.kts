@@ -20,7 +20,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Подпись отладочным ключом, чтобы release-APK можно было сразу установить.
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -31,6 +31,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    packaging { resources.excludes += listOf("META-INF/versions/**", "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "org/bouncycastle/**/*.properties") }
     // База производителей по MAC общая с macOS-версией (Resources/oui в корне репозитория).
     sourceSets["main"].assets.srcDirs("../../Resources/oui")
 }
@@ -46,4 +47,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // SSH для «Копий конфигураций»; Bouncy Castle даёт ему современные алгоритмы на старых Android.
+    implementation("com.github.mwiede:jsch:2.28.10")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
 }

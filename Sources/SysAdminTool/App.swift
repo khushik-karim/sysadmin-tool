@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await SnmpWatch.shared.loop() }
         Task { await LanWatch.shared.loop() }
         Task { await Updates.shared.loop() }
+        Task { await Digest.shared.loop() }
+        Task { await ConfigWatch.shared.loop() }
         StatusBar.shared.refresh()
         if Background.enabled, Background.startedHidden {
             DispatchQueue.main.async {
@@ -65,7 +67,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, heatmap, interference, lan, netmap, discovery
     case internet, ping, traceroute, mtr, speedtest, lanspeed, monitor, snmp, dhcp, portscan
     case dns, whois, propagation, zone, http, certs, mail, dnsbl
-    case ipcalc, wol, converters, backup
+    case ipcalc, wol, converters, configs, backup
 
     var id: String { rawValue }
 
@@ -99,6 +101,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .ipcalc: "IP калькулятор"
         case .wol: "Wake-on-LAN"
         case .backup: "Резервная копия"
+        case .configs: "Копии конфигураций"
         case .converters: "Конвертеры"
         }
     }
@@ -133,6 +136,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .ipcalc: "function"
         case .wol: "power"
         case .backup: "externaldrive.badge.timemachine"
+        case .configs: "doc.on.doc"
         case .converters: "arrow.left.arrow.right.square"
         }
     }
@@ -142,7 +146,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .overview, .wifi, .heatmap, .interference, .lan, .netmap, .discovery: "Сеть"
         case .internet, .ping, .traceroute, .mtr, .portscan, .monitor, .snmp, .speedtest, .lanspeed, .dhcp: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .zone, .dnsbl, .certs: "DNS и веб"
-        case .ipcalc, .wol, .converters, .backup: "Утилиты"
+        case .ipcalc, .wol, .converters, .configs, .backup: "Утилиты"
         }
     }
 
@@ -321,6 +325,7 @@ struct ContentView: View {
         case .wol: WOLView(model: wol)
         case .backup: BackupView(model: backup, lan: lan, wol: wol)
         case .converters: ConvertersView(model: converters)
+        case .configs: ConfigView()
         case .discovery: DiscoveryView(model: discovery)
         case .speedtest: SpeedTestView(model: speedtest)
         case .lanspeed: LanSpeedView(model: lanspeed)

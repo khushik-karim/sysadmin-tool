@@ -106,12 +106,13 @@ public static class ToolList
         new("propagation", "Распространение DNS", $"Одна запись у {PublicResolvers.All.Length} публичных DNS-серверов в разных странах: обновилась ли она везде", MaterialIconKind.Earth, "DNS и веб", () => new PropagationTool()),
         new("zone", "Проверка DNS-зоны", "Серверы имён, делегирование, SOA, передача зоны, DNSSEC и CAA", MaterialIconKind.Dns, "DNS и веб", () => new ZoneTool()),
         new("http", "HTTP / SSL", "Код ответа, заголовки, тайминги запроса и цепочка SSL-сертификатов", MaterialIconKind.ShieldLock, "DNS и веб", () => new HttpTool()),
-        new("certs", "Сроки сертификатов", "Список сайтов и серверов с датой окончания SSL-сертификатов и предупреждениями за 30, 14 и 7 дней", MaterialIconKind.CalendarClock, "DNS и веб", () => new CertsTool()),
+        new("certs", "Сроки сертификатов", "Когда закончатся SSL-сертификаты и регистрация доменов, с предупреждениями за 30, 14 и 7 дней", MaterialIconKind.CalendarClock, "DNS и веб", () => new CertsTool()),
         new("mail", "Проверка почты", "MX, SPF, DKIM и DMARC почтового домена с подсказками по исправлению", MaterialIconKind.EmailCheck, "DNS и веб", () => new MailTool()),
         new("dnsbl", "Спам-списки", "Не попал ли почтовый сервер или домен в чёрные списки спама", MaterialIconKind.Cancel, "DNS и веб", () => new DnsblTool()),
         new("ipcalc", "IP калькулятор", "Расчёт подсетей IPv4/IPv6: маска, диапазон, broadcast, разбиение", MaterialIconKind.Calculator, "Утилиты", () => new IpCalcTool()),
         new("wol", "Wake-on-LAN", "Удалённое включение компьютеров magic-пакетом", MaterialIconKind.Power, "Утилиты", () => new WolTool()),
         new("converters", "Конвертеры", "Base64, хэши, JWT, Unix-время, пароли и UUID — всё считается локально", MaterialIconKind.SwapHorizontal, "Утилиты", () => new ConvertersTool()),
+        new("configs", "Копии конфигураций", "Настройки роутеров и коммутаторов по SSH: хранит версии и показывает, что изменилось", MaterialIconKind.FileDocumentMultipleOutline, "Утилиты", () => new ConfigTool()),
         new("backup", "Резервная копия", "Перенос узлов, имён и списков на другой компьютер или телефон одним файлом", MaterialIconKind.BackupRestore, "Утилиты", () => new BackupTool()),
     ];
 }
@@ -333,6 +334,8 @@ public sealed class MainWindow : Window
         LanAgents.Start();
         SnmpWatch.Start();
         LanWatch.Start();
+        ConfigWatch.Start();
+        Digest.Start();
         Updates.Start();
     }
 
@@ -364,7 +367,7 @@ public sealed class MainWindow : Window
             "ping" => typeof(PingTool), "traceroute" => typeof(TraceTool), "mtr" => typeof(MtrTool), "snmp" => typeof(SnmpTool), "speedtest" => typeof(SpeedTestTool), "lanspeed" => typeof(LanSpeedTool), "dhcp" => typeof(DhcpTool), "internet" => typeof(InetTool),
             "monitor" => typeof(MonitorTool), "portscan" => typeof(PortScanTool), "dns" => typeof(DnsTool), "whois" => typeof(WhoisTool),
             "propagation" => typeof(PropagationTool), "http" => typeof(HttpTool), "certs" => typeof(CertsTool), "mail" => typeof(MailTool),
-            "dnsbl" => typeof(DnsblTool), "ipcalc" => typeof(IpCalcTool), "wol" => typeof(WolTool), "backup" => typeof(BackupTool), _ => typeof(ConvertersTool),
+            "dnsbl" => typeof(DnsblTool), "ipcalc" => typeof(IpCalcTool), "wol" => typeof(WolTool), "backup" => typeof(BackupTool), "configs" => typeof(ConfigTool), _ => typeof(ConvertersTool),
         };
         return TypeCache[t.Id] = ty;
     }

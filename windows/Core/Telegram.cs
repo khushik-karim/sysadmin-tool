@@ -69,7 +69,7 @@ public static class Telegram
     static void Send(string text)
     {
         if (!On || !TokenOk || !ChatOk) return;
-        Queue.Add(new Item { Text = text.Length > 1000 ? text[..1000] : text, Date = DateTime.Now });
+        Queue.Add(new Item { Text = text.Length > 3400 ? text[..3400] : text, Date = DateTime.Now });
         SaveQueue();
         Resume();
     }

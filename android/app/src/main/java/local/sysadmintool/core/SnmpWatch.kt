@@ -215,20 +215,13 @@ class SnmpWatch private constructor(private val ctx: Context, private val scope:
         } finally { busy -= d.id }
     }
 
-    /** Без сети виноваты не устройства. По мобильной сети без VPN до них тоже не достучаться. */
-    private fun reachable(): Boolean {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val c = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
-        return !c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) || c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-    }
-
     /** Идёт, пока живо приложение или служба мониторинга. */
     fun start() {
         if (loop != null) return
         loop = scope.launch {
             while (true) {
                 val due = devices.filter { it.on && clock() >= (next[it.id] ?: 0) }
-                offline = !reachable()
+                offline = !localNetwork(ctx)
                 if (!offline) due.forEach { d -> launch { check(d) } }
                 delay(10_000)
             }
@@ -236,6 +229,13 @@ class SnmpWatch private constructor(private val ctx: Context, private val scope:
     }
 
     companion object {
+        /** Без сети виноваты не устройства. По мобильной сети без VPN до них тоже не достучаться. */
+        fun localNetwork(ctx: Context): Boolean {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            val c = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+            return !c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) || c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }
+
         val SCHEDULES = listOf(1, 5, 15)
         const val NEEDED = 2
         const val SILENT = "silent"

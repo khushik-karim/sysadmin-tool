@@ -812,9 +812,12 @@ public sealed class CertsTool : ToolView
     readonly TextBox _new = Ui.Field("домен или домен:порт");
     readonly Button _checkAll;
     readonly CheckBox _notifyBox;
-    readonly StatCard _count = new("Сайтов"), _soon = new("Истекают ≤ 30 дн."), _bad = new("С ошибками"), _last = new("Проверено");
-    readonly Table _table = new(["", "Сайт", "Осталось", "Действует до", "Издатель", "TLS", ""],
-        ["16", "*", "170", "120", "*", "70", "34"], "Добавьте сайты для проверки");
+    readonly StatCard _count = new("Сайтов"), _soon = new("Истекают ≤ 30 дн."), _bad = new("С ошибками"), _doms = new("Домены ≤ 30 дн."), _last = new("Проверено");
+    /// <summary>Сроки регистрации по доменам; хранятся между запусками, чтобы не спрашивать реестры лишний раз.</summary>
+    readonly Dictionary<string, DomainExpiry.Info> _domains = Prefs.List<DomainExpiry.Info>("certs.domains").DistinctBy(d => d.Name).ToDictionary(d => d.Name);
+    bool _asking;
+    readonly Table _table = new(["", "Сайт", "Осталось", "Действует до", "Домен", "Издатель", "TLS", ""],
+        ["16", "*", "150", "105", "95", "*", "60", "34"], "Добавьте сайты для проверки");
     bool _notify, _running;
     DateTime? _lastCheck;
 
@@ -830,14 +833,51 @@ public sealed class CertsTool : ToolView
         var top = Ui.V(12,
             Ui.Row(8, _new, Ui.Button("Добавить", Add, MaterialIconKind.Plus), _checkAll),
             _notifyBox,
-            Ui.Columns(8, _count, _soon, _bad, _last));
+            Ui.Columns(8, _count, _soon, _doms, _bad, _last));
         top.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(top, Dock.Top);
-        var hint = Ui.Caption("Сертификаты проверяются при запуске и раз в 12 часов, пока приложение открыто. Соединение только устанавливает TLS и сразу закрывается — данные не передаются.");
+        var hint = Ui.Caption("Сертификаты проверяются при запуске и раз в 12 часов, пока приложение открыто. Соединение только устанавливает TLS и сразу закрывается — данные не передаются. Срок домена программа раз в сутки спрашивает у его реестра; некоторые реестры, например .de, его не сообщают.");
         hint.Margin = new Thickness(0, 10, 0, 0);
         DockPanel.SetDock(hint, Dock.Bottom);
         Content = new DockPanel { Children = { top, hint, _table } };
         Render();
+    }
+
+    List<string> DomainNames() => _targets.Select(t => DomainExpiry.Registered(t.Host)).OfType<string>().Distinct().Order().ToList();
+    int DomainsSoon() => DomainNames().Count(n => (_domains.GetValueOrDefault(n)?.DaysLeft ?? 999) <= 30);
+
+    /// <summary>Сертификаты и домены, которым осталось не больше 30 дней: для сводки.</summary>
+    public List<string> Expiring() => _targets.Select(t => (Name: $"Сертификат {t.Label}", Days: _results.GetValueOrDefault(t.Id)?.DaysLeft))
+        .Concat(DomainNames().Select(n => (Name: $"Домен {n}", Days: _domains.GetValueOrDefault(n)?.DaysLeft)))
+        .Where(x => x.Days <= 30).OrderBy(x => x.Days).Select(x => $"{x.Name}: {DaysText(x.Days!.Value)}").ToList();
+
+    /// <summary>Сайты, срок которых узнать не удалось или ещё не успели.</summary>
+    List<Target> UnknownTargets() => _targets.Where(t => _results.GetValueOrDefault(t.Id)?.DaysLeft == null).ToList();
+    public List<string> Unknown() => UnknownTargets().Select(t => t.Label).ToList();
+    public Task RetryUnknown() => CheckAsync(UnknownTargets());
+
+    /// <summary>Реестры спрашиваем по одному и не чаще раза в сутки.</summary>
+    async Task CheckDomains()
+    {
+        if (_asking) return;
+        _asking = true;
+        try
+        {
+            void Store() => Prefs.SetList("certs.domains", _domains.Values.ToList());
+            while (DomainNames().FirstOrDefault(n => _domains.GetValueOrDefault(n)?.Stale ?? true) is { } n)
+            {
+                var i = await DomainExpiry.Fetch(n);
+                // Реестр не ответил или отказал: прежний срок остаётся верным.
+                if (i.Until == null && i.Error != DomainExpiry.Missing) i.Until = _domains.GetValueOrDefault(n)?.Until;
+                _domains[n] = i;
+                Store();
+                Render();
+            }
+            var gone = _domains.Keys.Except(DomainNames()).ToList();
+            foreach (var g in gone) _domains.Remove(g);
+            if (gone.Count > 0) Store();
+        }
+        finally { _asking = false; }
     }
 
     void Save()
@@ -934,21 +974,25 @@ public sealed class CertsTool : ToolView
         _checkAll.IsEnabled = true;
         Render();
         if (_notify) NotifyIfNeeded();
+        await CheckDomains();
+        if (_notify) NotifyIfNeeded();
     }
 
     void NotifyIfNeeded()
     {
         var done = Prefs.List<Notified>("certs.notified").ToDictionary(n => n.Id, n => n.T);
-        foreach (var t in _targets)
+        void Warn(string key, int? left, string title, string what)
         {
-            if (_results.GetValueOrDefault(t.Id)?.DaysLeft is not { } days) continue;
+            if (left is not { } days) return;
             int? th = Thresholds.Where(x => days <= x).Select(x => (int?)x).LastOrDefault();
-            if (th == null) { done.Remove(t.Id); continue; }
-            if (done.TryGetValue(t.Id, out var prev) && prev <= th) continue;
-            done[t.Id] = th.Value;
-            var body = days < 0 ? $"Сертификат истёк {-days} дн. назад" : days == 0 ? "Сертификат истекает сегодня" : $"Сертификат истекает через {days} дн.";
-            Notifier.Send($"SSL: {t.Label}", body);
+            if (th == null) { done.Remove(key); return; }
+            if (done.TryGetValue(key, out var prev) && prev <= th) return;
+            done[key] = th.Value;
+            var body = what + (days < 0 ? $" истёк {-days} дн. назад" : days == 0 ? " истекает сегодня" : $" истекает через {days} дн.");
+            Notifier.Send(title, body);
         }
+        foreach (var t in _targets) Warn(t.Id, _results.GetValueOrDefault(t.Id)?.DaysLeft, $"SSL: {t.Label}", "Сертификат");
+        foreach (var n in DomainNames()) Warn("domain/" + n, _domains.GetValueOrDefault(n)?.DaysLeft, $"Домен: {n}", "Срок регистрации");
         Prefs.SetList("certs.notified", done.Select(kv => new Notified { Id = kv.Key, T = kv.Value }).ToList());
     }
 
@@ -956,7 +1000,12 @@ public sealed class CertsTool : ToolView
 
     static IBrush Color(Check? c)
     {
-        if (c == null || c.Error != null || c.DaysLeft is not { } d) return Ui.Secondary;
+        return c == null || c.Error != null ? Ui.Secondary : Color(c.DaysLeft);
+    }
+
+    static IBrush Color(int? days)
+    {
+        if (days is not { } d) return Ui.Secondary;
         return d < 8 ? Ui.Red : d < 15 ? Ui.Orange : d < 31 ? Ui.Yellow : Ui.Green;
     }
 
@@ -968,6 +1017,8 @@ public sealed class CertsTool : ToolView
         var bad = _results.Values.Count(r => r.Error != null || !r.Trusted);
         _count.Set(_targets.Count.ToString());
         _soon.Set(soon.ToString(), soon > 0 ? Ui.Orange : null);
+        var doms = DomainsSoon();
+        _doms.Set(doms.ToString(), doms > 0 ? Ui.Orange : null);
         _bad.Set(bad.ToString(), bad > 0 ? Ui.Red : null);
         _last.Set(_running ? "идёт…" : _lastCheck is { } l ? Fmt.Time(l) : "—");
         _table.SetRows(Sorted.Select(t =>
@@ -985,7 +1036,11 @@ public sealed class CertsTool : ToolView
                 until = Table.Cell(r.NotAfter is { } na ? Fmt.Date(na) : "", Ui.Secondary);
                 issuer = r.Trusted ? Table.Cell(r.Issuer, Ui.Secondary) : Table.Cell2(r.Issuer, "⚠ " + r.TrustError, color: Ui.Red);
             }
-            return new Table.Row(Ui.Text("●", 12, Color(r)), Table.Cell(t.Label, mono: true), left, until, issuer,
+            var dn = DomainExpiry.Registered(t.Host);
+            var di = dn == null ? null : _domains.GetValueOrDefault(dn);
+            var dom = Table.Cell(dn == null ? "—" : di == null ? "…" : di.DaysLeft is { } dl ? DaysText(dl) : "неизвестно", Color(di?.DaysLeft));
+            if (dn != null) ToolTip.SetTip(dom, $"{dn}: " + (di?.Until is { } du ? "оплачен до " + Fmt.Date(du) : di?.Error ?? "ещё не проверен"));
+            return new Table.Row(Ui.Text("●", 12, Color(r)), Table.Cell(t.Label, mono: true), left, until, dom, issuer,
                 Table.Cell(r?.Tls ?? "", Ui.Secondary), del)
             { Tall = true };
         }));
@@ -998,18 +1053,20 @@ public sealed class CertsTool : ToolView
         var soon = _results.Values.Count(c => (c.DaysLeft ?? 999) <= 30);
         var bad = _results.Values.Count(c => c.Error != null || !c.Trusted);
         r.Metrics(new RMetric("Проверено", $"{_results.Count} из {_targets.Count}"), new RMetric("Истекают за 30 дней", $"{soon}", soon > 0 ? RTone.Warn : RTone.Good),
-            new RMetric("С ошибками", $"{bad}", bad > 0 ? RTone.Bad : RTone.Good));
-        r.Table(["Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие"], Sorted.Select(t =>
+            new RMetric("С ошибками", $"{bad}", bad > 0 ? RTone.Bad : RTone.Good), new RMetric("Домены за 30 дней", $"{DomainsSoon()}", DomainsSoon() > 0 ? RTone.Warn : RTone.Good));
+        r.Table(["Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие", "Домен до"], Sorted.Select(t =>
         {
+            var di = DomainExpiry.Registered(t.Host) is { } dn ? _domains.GetValueOrDefault(dn) : null;
+            var dom = di?.Until is { } du ? R.C(Fmt.Date(du), di.DaysLeft < 8 ? RTone.Bad : di.DaysLeft < 31 ? RTone.Warn : RTone.Plain) : R.C(di?.Error ?? "", RTone.Muted);
             var c = _results.GetValueOrDefault(t.Id);
-            if (c == null) return new[] { R.C(t.Label), R.C("не проверен", RTone.Muted), R.C(""), R.C(""), R.C(""), R.C("") };
-            if (c.Error != null) return new[] { R.C(t.Label), R.C("ошибка", RTone.Bad), R.C(c.Error), R.C(""), R.C(""), R.C("") };
+            if (c == null) return new[] { R.C(t.Label), R.C("не проверен", RTone.Muted), R.C(""), R.C(""), R.C(""), R.C(""), dom };
+            if (c.Error != null) return new[] { R.C(t.Label), R.C("ошибка", RTone.Bad), R.C(c.Error), R.C(""), R.C(""), R.C(""), dom };
             var d = c.DaysLeft;
             var tone = d is not { } dd ? RTone.Muted : dd < 8 ? RTone.Bad : dd < 31 ? RTone.Warn : RTone.Good;
             return new[]
             {
                 R.C(t.Label, mono: true), R.C(d is { } x ? DaysText(x) : "?", tone), R.C(c.NotAfter is { } na ? Fmt.Date(na) : "?"),
-                R.C(c.Issuer), R.C(c.Tls), R.C(c.Trusted ? "да" : $"нет: {c.TrustError}", c.Trusted ? RTone.Good : RTone.Bad),
+                R.C(c.Issuer), R.C(c.Tls), R.C(c.Trusted ? "да" : $"нет: {c.TrustError}", c.Trusted ? RTone.Good : RTone.Bad), dom,
             };
         }));
         return r;

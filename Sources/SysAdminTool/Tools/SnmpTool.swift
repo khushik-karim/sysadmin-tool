@@ -200,7 +200,7 @@ struct SnmpView: View {
             HStack(spacing: 10) {
                 TextField("Адрес устройства", text: $model.host)
                     .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
-                    .frame(minWidth: 160).onSubmit { if !model.running { model.start() } }
+                    .frame(minWidth: 110).onSubmit { if !model.running { model.start() } }
                 TextField("community", text: $model.community)
                     .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).frame(width: 130)
                     .help("Строка доступа SNMP, задаётся на устройстве. Не сохраняется после закрытия программы.")

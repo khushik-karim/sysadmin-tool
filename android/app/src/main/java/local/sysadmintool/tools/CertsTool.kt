@@ -51,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import local.sysadmintool.core.Notifier
+import local.sysadmintool.core.DomainExpiry
 import local.sysadmintool.core.Prefs
 import local.sysadmintool.core.Validator
 import local.sysadmintool.core.rememberNotificationRequest
@@ -160,13 +161,18 @@ object CertFetcher {
     }
 }
 
-class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
+class CertsState private constructor(private val ctx: Context, private val scope: CoroutineScope) {
     private val prefs = Prefs(ctx)
     val targets = mutableStateListOf<CertTarget>().apply {
         addAll(prefs.objects("certs.targets")?.map { CertTarget(it.getString("host"), it.optInt("port", 443)) }
             ?: listOf(CertTarget("github.com"), CertTarget("wikipedia.org"), CertTarget("expired.badssl.com")))
     }
     val results = mutableStateMapOf<String, CertCheck>()
+    /** Сроки регистрации по доменам; хранятся между запусками, чтобы не спрашивать реестры лишний раз. */
+    val domains = mutableStateMapOf<String, DomainExpiry.Info>().apply {
+        prefs.objects("certs.domains")?.forEach { o -> put(o.getString("name"), DomainExpiry.Info(o.optLong("until").takeIf { it > 0 }, o.optString("error").ifEmpty { null }, o.optLong("checked"))) }
+    }
+    private var asking = false
     var newHost by mutableStateOf("")
     var running by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
@@ -179,7 +185,7 @@ class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
         // Проверка при запуске и затем раз в 12 часов, пока приложение работает.
         scope.launch {
             while (true) {
-                if (System.currentTimeMillis() - prefs.long("certs.lastAuto") > 12 * 3600_000L && targets.isNotEmpty()) {
+                if ((results.isEmpty() || System.currentTimeMillis() - prefs.long("certs.lastAuto") > 12 * 3600_000L) && targets.isNotEmpty()) {
                     prefs.setLong("certs.lastAuto", System.currentTimeMillis())
                     check(targets.toList())
                 }
@@ -191,6 +197,37 @@ class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
     fun changeNotify(v: Boolean) { notify = v; prefs.setBool("certs.notify", v) }
 
     val sorted get() = targets.sortedWith(compareBy<CertTarget> { results[it.id]?.daysLeft ?: Int.MAX_VALUE }.thenBy { it.label })
+    fun domain(t: CertTarget): Pair<String, DomainExpiry.Info?>? = DomainExpiry.registered(t.host)?.let { it to domains[it] }
+    private val domainNames get() = targets.mapNotNull { DomainExpiry.registered(it.host) }.distinct().sorted()
+    val domainsSoon get() = domainNames.count { (domains[it]?.daysLeft ?: 999) <= 30 }
+
+    /** Сертификаты и домены, которым осталось не больше 30 дней: для сводки. */
+    fun expiring(): List<String> = (targets.mapNotNull { t -> results[t.id]?.daysLeft?.let { "Сертификат ${t.label}" to it } } + domainNames.mapNotNull { n -> domains[n]?.daysLeft?.let { "Домен $n" to it } })
+        .filter { it.second <= 30 }.sortedBy { it.second }.map { "${it.first}: ${daysText(it.second)}" }
+
+    /** Сайты, срок которых узнать не удалось или ещё не успели. */
+    val unknown get() = targets.filter { results[it.id]?.daysLeft == null }
+    suspend fun retryUnknown() { if (unknown.isNotEmpty()) check(unknown) }
+
+    /** Реестры спрашиваем по одному и не чаще раза в сутки. */
+    private suspend fun checkDomains() {
+        if (asking) return
+        asking = true
+        try {
+            while (true) {
+                val n = domainNames.firstOrNull { domains[it]?.stale ?: true } ?: break
+                var i = withContext(Dispatchers.IO) { DomainExpiry.fetch(n) }
+                // Реестр не ответил или отказал: прежний срок остаётся верным.
+                if (i.until == null && i.error != DomainExpiry.MISSING) i = i.copy(until = domains[n]?.until)
+                domains[n] = i
+                saveDomains()
+            }
+            val gone = domains.keys - domainNames.toSet()
+            if (gone.isNotEmpty()) { gone.forEach { domains.remove(it) }; saveDomains() }
+        } finally { asking = false }
+    }
+    private fun saveDomains() = prefs.setObjects("certs.domains", domains.map { (n, i) -> org.json.JSONObject().put("name", n).put("until", i.until ?: 0).put("error", i.error ?: "").put("checked", i.checked) })
+
     val expiringSoon get() = results.values.count { (it.daysLeft ?: 999) <= 30 }
     val problems get() = results.values.count { it.error != null || !it.trusted }
 
@@ -228,19 +265,23 @@ class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
         list.map { t -> scope.async(Dispatchers.IO) { t to CertFetcher.fetch(t) } }.awaitAll().forEach { (t, r) -> results[t.id] = r }
         running = false
         if (notify) notifyIfNeeded()
+        checkDomains()
+        if (notify) notifyIfNeeded()
     }
 
     private fun notifyIfNeeded() {
         val done = prefs.objects("certs.notified")?.associate { it.getString("id") to it.getInt("t") }?.toMutableMap() ?: mutableMapOf()
-        for (t in targets) {
-            val days = results[t.id]?.daysLeft ?: continue
+        fun warn(key: String, left: Int?, title: String, what: String) {
+            val days = left ?: return
             val th = thresholds.lastOrNull { days <= it }
-            if (th == null) { done.remove(t.id); continue }
-            if ((done[t.id] ?: Int.MAX_VALUE) <= th) continue
-            done[t.id] = th
-            val body = when { days < 0 -> "Сертификат истёк ${-days} дн. назад"; days == 0 -> "Сертификат истекает сегодня"; else -> "Сертификат истекает через $days дн." }
-            Notifier.send(ctx, "cert-${t.id}", "SSL: ${t.label}", body)
+            if (th == null) { done.remove(key); return }
+            if ((done[key] ?: Int.MAX_VALUE) <= th) return
+            done[key] = th
+            val body = when { days < 0 -> "$what истёк ${-days} дн. назад"; days == 0 -> "$what истекает сегодня"; else -> "$what истекает через $days дн." }
+            Notifier.send(ctx, "cert-$key", title, body)
         }
+        for (t in targets.toList()) warn(t.id, results[t.id]?.daysLeft, "SSL: ${t.label}", "Сертификат")
+        for (n in domainNames) warn("domain/$n", domains[n]?.daysLeft, "Домен: $n", "Срок регистрации")
         prefs.setObjects("certs.notified", done.map { (k, v) -> org.json.JSONObject().put("id", k).put("t", v) })
     }
 
@@ -249,17 +290,19 @@ class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
         val f = SimpleDateFormat("d MMM yyyy", Locale("ru"))
         val r = Report("Сайтов: ${targets.size}")
         r.metrics(RMetric("Проверено", "${results.size} из ${targets.size}"), RMetric("Истекают за 30 дней", "$expiringSoon", if (expiringSoon > 0) RTone.WARN else RTone.GOOD),
-            RMetric("С ошибками", "$problems", if (problems > 0) RTone.BAD else RTone.GOOD))
-        r.table(listOf("Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие"), sorted.map { t ->
+            RMetric("С ошибками", "$problems", if (problems > 0) RTone.BAD else RTone.GOOD), RMetric("Домены за 30 дней", "$domainsSoon", if (domainsSoon > 0) RTone.WARN else RTone.GOOD))
+        r.table(listOf("Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие", "Домен до"), sorted.map { t ->
+            val i = domain(t)?.second; val left = i?.daysLeft ?: 999
+            val dom = i?.until?.let { cell(f.format(it), if (left < 8) RTone.BAD else if (left < 31) RTone.WARN else RTone.PLAIN) } ?: cell(i?.error ?: "", RTone.MUTED)
             val c = results[t.id]
             when {
-                c == null -> listOf(cell(t.label), cell("не проверен", RTone.MUTED), cell(""), cell(""), cell(""), cell(""))
-                c.error != null -> listOf(cell(t.label), cell("ошибка", RTone.BAD), cell(c.error), cell(""), cell(""), cell(""))
+                c == null -> listOf(cell(t.label), cell("не проверен", RTone.MUTED), cell(""), cell(""), cell(""), cell(""), dom)
+                c.error != null -> listOf(cell(t.label), cell("ошибка", RTone.BAD), cell(c.error), cell(""), cell(""), cell(""), dom)
                 else -> {
                     val d = c.daysLeft
                     val tone = if (d == null) RTone.MUTED else if (d < 8) RTone.BAD else if (d < 31) RTone.WARN else RTone.GOOD
                     listOf(cell(t.label, mono = true), cell(d?.let(::daysText) ?: "?", tone), cell(c.notAfter?.let(f::format) ?: "?"), cell(c.issuer), cell(c.tls),
-                        cell(if (c.trusted) "да" else "нет: ${c.trustError ?: ""}", if (c.trusted) RTone.GOOD else RTone.BAD))
+                        cell(if (c.trusted) "да" else "нет: ${c.trustError ?: ""}", if (c.trusted) RTone.GOOD else RTone.BAD), dom)
                 }
             }
         })
@@ -267,9 +310,16 @@ class CertsState(private val ctx: Context, private val scope: CoroutineScope) {
     }
 
     companion object {
+        @android.annotation.SuppressLint("StaticFieldLeak")   // хранится только контекст приложения
+        private var instance: CertsState? = null
+        /** Общий на всё приложение: в фоне им пользуется служба, когда экранов уже нет. */
+        fun get(ctx: Context): CertsState = instance ?: CertsState(ctx.applicationContext, CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)).also { instance = it }
         fun daysText(d: Int) = when { d < 0 -> "истёк ${-d} дн. назад"; d == 0 -> "сегодня"; else -> "$d дн." }
         fun color(c: CertCheck?): Color {
-            val d = c?.takeIf { it.error == null }?.daysLeft ?: return Color.Gray
+            return color(c?.takeIf { it.error == null }?.daysLeft)
+        }
+        fun color(days: Int?): Color {
+            val d = days ?: return Color.Gray
             return when { d < 8 -> Red; d < 15 -> Orange; d < 31 -> Color(0xFFFFD60A); else -> Green }
         }
     }
@@ -296,7 +346,8 @@ fun CertsScreen(s: CertsState) {
         if (s.running) LinearProgressIndicator(Modifier.fillMaxWidth())
         StatRow {
             StatCard("В списке", "${s.targets.size}", Modifier.weight(1f))
-            StatCard("≤ 30 дней", "${s.expiringSoon}", Modifier.weight(1f), if (s.expiringSoon > 0) Orange else Green)
+            StatCard("SSL ≤ 30", "${s.expiringSoon}", Modifier.weight(1f), if (s.expiringSoon > 0) Orange else Green)
+            StatCard("Домен ≤ 30", "${s.domainsSoon}", Modifier.weight(1f), if (s.domainsSoon > 0) Orange else Green)
             StatCard("Проблемы", "${s.problems}", Modifier.weight(1f), if (s.problems > 0) Red else Green)
         }
         SectionCard {
@@ -311,6 +362,11 @@ fun CertsScreen(s: CertsState) {
                             else -> listOfNotNull(r.notAfter?.let { "до ${df.format(it)}" }, r.issuer.takeIf { it.isNotEmpty() }, r.tls.takeIf { it.isNotEmpty() }).joinToString(" · ")
                         }
                         Text(sub, style = MaterialTheme.typography.bodySmall, color = if (r?.error != null) Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                        s.domain(t)?.let { (n, i) ->
+                            val days = i?.daysLeft
+                            Text(when { i == null -> "домен $n: …"; days != null -> "домен $n: ${CertsState.daysText(days)}, до ${df.format(i.until)}"; else -> i.error ?: "" }, style = MaterialTheme.typography.bodySmall,
+                                color = if (days != null && days < 31) CertsState.color(days) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         if (r != null && r.error == null && !r.trusted) Text("⚠ ${r.trustError}", style = MaterialTheme.typography.bodySmall, color = Orange)
                     }
                     Text(
@@ -323,7 +379,7 @@ fun CertsScreen(s: CertsState) {
             }
         }
         Text(
-            "Список проверяется при запуске приложения и раз в 12 часов, пока оно работает. Порт можно указать для любых TLS-сервисов (IMAPS 993, SMTPS 465); STARTTLS не поддерживается.",
+            "Список проверяется при запуске приложения и раз в 12 часов, пока оно работает. Порт можно указать для любых TLS-сервисов (IMAPS 993, SMTPS 465); STARTTLS не поддерживается. Срок домена программа раз в сутки спрашивает у его реестра; некоторые реестры, например .de, его не сообщают.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

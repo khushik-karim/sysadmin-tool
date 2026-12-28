@@ -30,6 +30,10 @@ public static class LanWatch
     /// <summary>Найденное в тихие часы ждёт их конца.</summary>
     public static readonly List<Waiting> Queue = Prefs.List<Waiting>("lanwatch.waiting");
 
+    public sealed class Found { public DateTime Date; public string Text = ""; }
+    /// <summary>Найденное за последние 8 дней: для сводки.</summary>
+    public static readonly List<Found> Recent = Prefs.List<Found>("lanwatch.found");
+
     static LanTool Lan => MainWindow.Instance!.Get<LanTool>();
     static void Say(string s) { Status = s; Changed?.Invoke(); }
 
@@ -78,12 +82,20 @@ public static class LanWatch
             var fresh = await Lan.Absorb(list, Learned);
             var time = DateTime.Now.ToString("HH:mm");
             var status = $"{subnet} · проверено в {time}, " + (!Learned ? $"запомнено устройств: {list.Count}" : fresh.Count == 0 ? "новых нет" : $"новых: {fresh.Count}");
-            if (Learned && fresh.Count > 0) { Queue.AddRange(fresh.Select(k => new Waiting { Text = Line(k) })); Prefs.SetList("lanwatch.waiting", Queue); }
+            if (Learned && fresh.Count > 0) { Queue.AddRange(fresh.Select(k => new Waiting { Text = Line(k) })); Prefs.SetList("lanwatch.waiting", Queue); Remember(fresh.Select(Line)); }
             Learned = true;
             Announce();
             Say(status);
         }
         finally { Busy = false; Changed?.Invoke(); }
+    }
+
+    static void Remember(IEnumerable<string> lines)
+    {
+        Recent.RemoveAll(f => f.Date < DateTime.UtcNow.AddDays(-8));
+        Recent.AddRange(lines.Select(l => new Found { Date = DateTime.UtcNow, Text = l }));
+        if (Recent.Count > 500) Recent.RemoveRange(0, Recent.Count - 500);
+        Prefs.SetList("lanwatch.found", Recent);
     }
 
     static string Line(LanTool.Known k) => string.Join(" · ", new[] { k.Ip, Oui.Describe(k.Mac), k.Name, k.Mac }.Where(s => !string.IsNullOrEmpty(s)));

@@ -108,6 +108,20 @@ fun MonitorState.months(p: ReportPeriod, now: Long): List<NodeMonth> {
     }
 }
 
+/** Часть сводки о мониторинге; null — узлов нет. */
+fun MonitorState.digestText(start: Long, now: Long): String? {
+    if (targets.isEmpty()) return null
+    val all = months(ReportPeriod("", start, now), now); val seen = all.filter { it.sum.total > 0 }
+    var s = "Мониторинг: узлов ${targets.size}" + if (running) "" else ", сейчас остановлен"
+    average(seen.map { it.sum.share })?.let { s += ", доступность ${MonitorHistory.percent(it)}" }
+    val bad = all.filter { it.falls > 0 }.sortedByDescending { it.down }
+    if (bad.isNotEmpty()) s += "\n🔴 Падений: ${bad.sumOf { it.falls }}" + local.sysadmintool.core.Digest.list(bad.map { "${it.target.fullLabel}: ${it.falls}, простой ${MonitorState.duration(it.down)}" })
+    else if (seen.isNotEmpty()) s += "\n✅ Падений не было"
+    val down = targets.filter { status[it.id]?.up == false }.map { it.fullLabel }
+    if (running && down.isNotEmpty()) s += "\nСейчас недоступны:" + local.sysadmintool.core.Digest.list(down)
+    return s
+}
+
 /** Отчёт о доступности за месяц: доступность — доля удачных проверок, падения и простой — по журналу. */
 fun MonitorState.monthReport(p: ReportPeriod, now: Long): Report {
     val all = months(p, now); val list = all.filter { it.sum.total > 0 }

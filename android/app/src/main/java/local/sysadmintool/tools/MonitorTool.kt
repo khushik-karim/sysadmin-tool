@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -887,6 +888,18 @@ private fun TelegramFields(tg: Telegram) {
         OutlinedButton(onClick = { tg.test() }, enabled = !tg.busy) { Text("Отправить проверку") }
     }
     tg.status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (tg.failed) Orange else Green) }
+    val ctx = LocalContext.current; val digest = local.sysadmintool.core.Digest.get(ctx)
+    ChoiceRow("Сводка", local.sysadmintool.core.Digest.MODES, digest.mode) { digest.changeMode(it) }
+    if (digest.mode > 0) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Присылать в")
+            TextButton(onClick = { android.app.TimePickerDialog(ctx, { _, h, m -> digest.changeMinute(h * 60 + m) }, digest.minute / 60, digest.minute % 60, true).show() }) {
+                Text("%02d:%02d".format(java.util.Locale.ROOT, digest.minute / 60, digest.minute % 60))
+            }
+        }
+        OutlinedButton(onClick = { digest.sendNow() }) { Text("Прислать сейчас") }
+        Text("Одно сообщение: доступность, падения, новые устройства, сертификаты и домены, которые скоро закончатся.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /** Правка узла: тип, адрес, порт и комментарий. */

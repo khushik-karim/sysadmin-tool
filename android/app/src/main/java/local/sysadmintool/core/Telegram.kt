@@ -69,7 +69,7 @@ class Telegram(ctx: Context, private val scope: CoroutineScope, private val quie
 
     private fun send(text: String) {
         if (!on || !tokenOk || !chatOk) return
-        queue.add(Item(text.take(1000), System.currentTimeMillis()))
+        queue.add(Item(text.take(3400), System.currentTimeMillis()))
         saveQueue()
         resume()
     }

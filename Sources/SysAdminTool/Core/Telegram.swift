@@ -69,7 +69,7 @@ final class Telegram: ObservableObject {
 
     private func send(_ text: String) {
         guard on, tokenOK, chatOK else { return }
-        queue.append(Item(text: String(text.prefix(1000)), date: Date()))
+        queue.append(Item(text: String(text.prefix(3400)), date: Date()))
         saveQueue()
         resume()
     }
@@ -135,7 +135,7 @@ final class Telegram: ObservableObject {
         guard chatOK else { return show("Укажите чат: нажмите «Найти чат» или введите его номер", true) }
         busy = true
         defer { busy = false }
-        switch await call("sendMessage", ["chat_id": cleanChat, "text": "✅ SysAdmin Tool: сообщения о падении узлов будут приходить сюда."]) {
+        switch await call("sendMessage", ["chat_id": cleanChat, "text": "✅ SysAdmin Tool: сообщения будут приходить сюда."]) {
         case .success: show("Проверочное сообщение отправлено", false)
         case .failure(let f):
             if let c = f.newChat { chat = c; show("Номер группы изменился и обновлён. Повторите проверку", true) } else { show(f.text, true) }

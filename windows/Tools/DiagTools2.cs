@@ -823,7 +823,8 @@ public sealed partial class MonitorTool : ToolView
         w.CanResize = false;
         var ok = Ui.Button("Готово", () => w.Close(), accent: true);
         ok.HorizontalAlignment = HorizontalAlignment.Right;
-        w.Content = Ui.V(14,
+        var scroll = new ScrollViewer { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Ui.V(14,
             Ui.Headline("Настройки мониторинга"),
             Line(Ui.Check("Уведомления", _notify, v => { _notify = v; Prefs.SetBool("monitor.notify", v); }), "Сообщать, когда узел упал и когда поднялся."),
             Line(Ui.Check("Тихие часы", QuietHours.On, v => { QuietHours.On = v; quiet.IsVisible = v; Render(); }), "Проверки идут, но без тревог и записей в журнале: удобно для ночных перезагрузок. Если узел не поднялся к концу тихих часов, падение запишется с настоящим временем начала. Сообщения в Telegram подождут до конца тихих часов."),
@@ -839,7 +840,10 @@ public sealed partial class MonitorTool : ToolView
             Line(auto, "Без окна, сразу в трей."),
             error,
             Line(Ui.Check("Сообщать в Telegram", Telegram.On, v => { Telegram.On = v; telegram.IsVisible = v; }), "Падения и восстановления пришлёт ваш бот. В Telegram уходят адреса, комментарии и группы узлов."),
-            telegram, ok).Also(v => v.Margin = new Thickness(18));
+            telegram, ok).Also(v => v.Margin = new Thickness(18)).Also(v => scroll.Content = v);
+        w.Content = scroll;
+        // На невысоком экране окно прокручивается, а не уходит за край.
+        if ((TopLevel.GetTopLevel(this) as Window)?.Screens.Primary is { } screen) w.MaxHeight = Math.Max(400, screen.WorkingArea.Height / screen.Scaling - 50);
         ShowDialog(w);
     }
 
@@ -884,7 +888,22 @@ public sealed partial class MonitorTool : ToolView
         test.HorizontalAlignment = HorizontalAlignment.Left;
         return Ui.V(8,
             Ui.Caption("Создайте бота у @BotFather и вставьте его токен. Затем напишите боту любое сообщение и нажмите «Найти чат»."),
-            Ui.Row(8, token), Ui.Row(8, chat, find), choice, test, status).Also(v => v.Margin = new Thickness(28, -6, 0, 0));
+            Ui.Row(8, token), Ui.Row(8, chat, find), choice, test, status, DigestFields()).Also(v => v.Margin = new Thickness(28, -6, 0, 0));
+    }
+
+    /// <summary>Когда присылать сводку.</summary>
+    static Control DigestFields()
+    {
+        var times = Enumerable.Range(0, 48).Select(i => $"{i / 2:00}:{i % 2 * 30:00}").ToList();
+        var hint = Ui.Caption("Одно сообщение: доступность, падения, новые устройства, сертификаты и домены, которые скоро закончатся.");
+        var at = Ui.H(8, Ui.Text("в"), Ui.Combo(times, Digest.Minute / 30, i => Digest.Minute = i * 30, 95));
+        var now = Ui.Button("Прислать сейчас", () => Telegram.Note(Digest.Text(DateTime.Now)));
+        void Refresh() => at.IsVisible = hint.IsVisible = now.IsVisible = Digest.Mode > 0;
+        var mode = Ui.Combo(Digest.Modes.Select(m => m.Title), Array.FindIndex(Digest.Modes, m => m.Id == Digest.Mode), i => { Digest.Mode = Digest.Modes[i].Id; Refresh(); }, 170);
+        Refresh();
+        foreach (var t in at.Children.OfType<TextBlock>()) t.VerticalAlignment = VerticalAlignment.Center;
+        var label = Ui.Text("Сводка"); label.VerticalAlignment = VerticalAlignment.Center;
+        return Ui.V(6, Ui.H(8, label, mode, at), hint, now);
     }
 
     static Window Dialog(string title, double width) => new()

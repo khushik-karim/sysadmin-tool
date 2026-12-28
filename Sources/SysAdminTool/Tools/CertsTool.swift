@@ -105,8 +105,11 @@ final class CertsModel: ObservableObject {
     @Published var targets: [CertTarget] = Store.load("certs.targets", as: [CertTarget].self)
         ?? [CertTarget(host: "github.com"), CertTarget(host: "wikipedia.org"), CertTarget(host: "expired.badssl.com")]
     @Published var results: [String: CertCheck] = [:]
+    /// Сроки регистрации по доменам; хранятся между запусками, чтобы не спрашивать реестры лишний раз.
+    @Published var domains: [String: DomainExpiry.Info] = Store.load("certs.domains", as: [String: DomainExpiry.Info].self) ?? [:]
     @Published var newHost = ""
     @Published var running = false
+    private var asking = false
     @Published var error: String?
     @Published var notify = UserDefaults.standard.bool(forKey: "certs.notify") {
         didSet {
@@ -125,6 +128,17 @@ final class CertsModel: ObservableObject {
             let da = results[a.id]?.daysLeft ?? Int.max, db = results[b.id]?.daysLeft ?? Int.max
             return da != db ? da < db : a.label < b.label
         }
+    }
+
+    func domain(_ t: CertTarget) -> (name: String, info: DomainExpiry.Info?)? { DomainExpiry.registered(t.host).map { ($0, domains[$0]) } }
+    private var domainNames: [String] { Array(Set(targets.compactMap { DomainExpiry.registered($0.host) })).sorted() }
+    var domainsSoon: Int { domainNames.filter { (domains[$0]?.daysLeft ?? 999) <= 30 }.count }
+
+    /// Сертификаты и домены, которым осталось не больше 30 дней: для сводки.
+    var expiring: [String] {
+        let c = targets.compactMap { t in results[t.id]?.daysLeft.map { ("Сертификат \(t.label)", $0) } }
+        let d = domainNames.compactMap { n in domains[n]?.daysLeft.map { ("Домен \(n)", $0) } }
+        return (c + d).filter { $0.1 <= 30 }.sorted { $0.1 < $1.1 }.map { "\($0.0): \(Self.daysText($0.1))" }
     }
 
     var expiringSoon: Int { results.values.filter { ($0.daysLeft ?? 999) <= 30 }.count }
@@ -165,6 +179,26 @@ final class CertsModel: ObservableObject {
 
     func checkAll() async { await check(targets) }
 
+    /// Сайты, срок которых узнать не удалось или ещё не успели.
+    var unknown: [CertTarget] { targets.filter { results[$0.id]?.daysLeft == nil } }
+    func retryUnknown() async { if !unknown.isEmpty { await check(unknown) } }
+
+    /// Реестры спрашиваем по одному и не чаще раза в сутки.
+    private func checkDomains() async {
+        guard !asking else { return }
+        asking = true
+        defer { asking = false }
+        while let n = domainNames.first(where: { domains[$0]?.stale ?? true }) {
+            var i = await DomainExpiry.fetch(n)
+            // Реестр не ответил или отказал: прежний срок остаётся верным.
+            if i.until == nil, i.error != DomainExpiry.missing { i.until = domains[n]?.until }
+            domains[n] = i
+            Store.save("certs.domains", domains)
+        }
+        let keep = Set(domainNames)
+        if domains.keys.contains(where: { !keep.contains($0) }) { domains = domains.filter { keep.contains($0.key) }; Store.save("certs.domains", domains) }
+    }
+
     /// При запуске приложения и затем раз в 12 часов, пока оно открыто.
     func autoCheckLoop() async {
         while !Task.isCancelled {
@@ -184,17 +218,20 @@ final class CertsModel: ObservableObject {
         }
         running = false
         if notify { notifyIfNeeded() }
+        await checkDomains()
+        if notify { notifyIfNeeded() }
     }
 
     private func notifyIfNeeded() {
-        for t in targets {
-            guard let days = results[t.id]?.daysLeft else { continue }
-            guard let threshold = Self.thresholds.last(where: { days <= $0 }) else { notified[t.id] = nil; continue }
-            if let prev = notified[t.id], prev <= threshold { continue }
-            notified[t.id] = threshold
-            let body = days < 0 ? "Сертификат истёк \(-days) дн. назад" : days == 0 ? "Сертификат истекает сегодня" : "Сертификат истекает через \(days) дн."
-            Notifier.send("SSL: \(t.label)", body, id: "cert-\(t.id)")
+        func warn(_ key: String, _ days: Int?, _ title: String, _ what: String) {
+            guard let days else { return }
+            guard let threshold = Self.thresholds.last(where: { days <= $0 }) else { notified[key] = nil; return }
+            if let prev = notified[key], prev <= threshold { return }
+            notified[key] = threshold
+            Notifier.send(title, "\(what) " + (days < 0 ? "истёк \(-days) дн. назад" : days == 0 ? "истекает сегодня" : "истекает через \(days) дн."), id: "cert-\(key)")
         }
+        for t in targets { warn(t.id, results[t.id]?.daysLeft, "SSL: \(t.label)", "Сертификат") }
+        for n in domainNames { warn("domain/\(n)", domains[n]?.daysLeft, "Домен: \(n)", "Срок регистрации") }
         Store.save("certs.notified", notified)
     }
 
@@ -203,7 +240,12 @@ final class CertsModel: ObservableObject {
     }
 
     static func color(_ c: CertCheck?) -> Color {
-        guard let c, c.error == nil, let d = c.daysLeft else { return .secondary }
+        guard let c, c.error == nil else { return .secondary }
+        return color(days: c.daysLeft)
+    }
+
+    static func color(days: Int?) -> Color {
+        guard let d = days else { return .secondary }
         switch d {
         case ..<8: return .red
         case ..<15: return .orange
@@ -222,14 +264,16 @@ final class CertsModel: ObservableObject {
             RMetric("Проверено", "\(results.count) из \(targets.count)"),
             RMetric("Истекают за 30 дней", "\(expiringSoon)", expiringSoon > 0 ? .warn : .good),
             RMetric("С ошибками", "\(problems)", problems > 0 ? .bad : .good),
+            RMetric("Домены за 30 дней", "\(domainsSoon)", domainsSoon > 0 ? .warn : .good),
         ])
-        r.table(["Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие"], sorted.map { t in
-            guard let c = results[t.id] else { return [RCell(t.label), RCell("не проверен", .muted), "", "", "", ""] }
-            if let e = c.error { return [RCell(t.label), RCell("ошибка", .bad), RCell(e), "", "", ""] }
+        r.table(["Сайт", ">Осталось", "Действует до", "Кем выдан", "TLS", "Доверие", "Домен до"], sorted.map { t in
+            let i = domain(t)?.info, dom = i?.until.map { RCell(f.string(from: $0), (i?.daysLeft ?? 999) < 8 ? .bad : (i?.daysLeft ?? 999) < 31 ? .warn : .plain) } ?? RCell(i?.error ?? "", .muted)
+            guard let c = results[t.id] else { return [RCell(t.label), RCell("не проверен", .muted), "", "", "", "", dom] }
+            if let e = c.error { return [RCell(t.label), RCell("ошибка", .bad), RCell(e), "", "", "", dom] }
             let d = c.daysLeft
             let tone: RTone = d.map { $0 < 8 ? .bad : $0 < 31 ? .warn : .good } ?? .muted
             return [RCell(t.label, mono: true), RCell(d.map(Self.daysText) ?? "?", tone), RCell(c.notAfter.map(f.string) ?? "?"),
-                    RCell(c.issuer), RCell(c.tls), RCell(c.trusted ? "да" : "нет: \(c.trustError ?? "")", c.trusted ? .good : .bad)]
+                    RCell(c.issuer), RCell(c.tls), RCell(c.trusted ? "да" : "нет: \(c.trustError ?? "")", c.trusted ? .good : .bad), dom]
         })
         return r
     }
@@ -246,7 +290,7 @@ struct CertsView: View {
     }()
 
     var body: some View {
-        ToolPage(tool: .certs, subtitle: "Список сайтов и серверов с датой окончания SSL-сертификатов и предупреждениями за 30, 14 и 7 дней",
+        ToolPage(tool: .certs, subtitle: "Когда закончатся SSL-сертификаты и регистрация доменов, с предупреждениями за 30, 14 и 7 дней",
                  report: { model.report }) {
             HStack {
                 TextField("домен или домен:порт (например mail.example.com:993)", text: $model.newHost)
@@ -267,29 +311,38 @@ struct CertsView: View {
             if let e = model.error { Text(e).foregroundStyle(.red) }
             HStack(spacing: 10) {
                 StatCard(title: "В списке", value: "\(model.targets.count)")
-                StatCard(title: "Истекают за 30 дней", value: "\(model.expiringSoon)", color: model.expiringSoon > 0 ? .orange : .green)
+                StatCard(title: "Сертификаты за 30 дней", value: "\(model.expiringSoon)", color: model.expiringSoon > 0 ? .orange : .green)
+                StatCard(title: "Домены за 30 дней", value: "\(model.domainsSoon)", color: model.domainsSoon > 0 ? .orange : .green)
                 StatCard(title: "Ошибки и недоверенные", value: "\(model.problems)", color: model.problems > 0 ? .red : .green)
             }
             Table(model.sorted) {
                 TableColumn("Сервер") { t in
                     Text(t.label).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 }
-                .width(min: 120, ideal: 150)
+                .width(min: 110, ideal: 135)
                 TableColumn("Осталось") { t in
                     let r = model.results[t.id]
                     Text(r?.error != nil ? "ошибка" : r?.daysLeft.map(CertsModel.daysText) ?? "—")
                         .foregroundStyle(CertsModel.color(r))
                         .bold()
                 }
-                .width(min: 120, ideal: 145)
+                .width(min: 70, ideal: 130)
                 TableColumn("Действует до") { t in
                     Text(model.results[t.id]?.notAfter.map { Self.df.string(from: $0) } ?? "—")
                 }
-                .width(min: 90, ideal: 100)
+                .width(min: 85, ideal: 92)
+                TableColumn("Домен") { t in
+                    if let d = model.domain(t) {
+                        Text(d.info?.daysLeft.map(CertsModel.daysText) ?? (d.info == nil ? "…" : "неизвестно"))
+                            .foregroundStyle(CertsModel.color(days: d.info?.daysLeft))
+                            .help("\(d.name): " + (d.info?.until.map { "оплачен до " + Self.df.string(from: $0) } ?? d.info?.error ?? "ещё не проверен"))
+                    } else { Text("—").foregroundStyle(.secondary) }
+                }
+                .width(min: 60, ideal: 68)
                 TableColumn("Издатель") { t in
                     Text(model.results[t.id]?.issuer ?? "").lineLimit(1).help(model.results[t.id]?.issuer ?? "")
                 }
-                .width(min: 80, ideal: 120)
+                .width(min: 50, ideal: 62)
                 TableColumn("Состояние") { t in
                     if let r = model.results[t.id] {
                         if let e = r.error {
@@ -304,15 +357,15 @@ struct CertsView: View {
                         Text("не проверен").foregroundStyle(.secondary)
                     }
                 }
-                .width(min: 150, ideal: 195)
+                .width(min: 120, ideal: 145)
                 TableColumn("") { t in
                     Button { model.remove(t) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)
                         .help("Убрать из списка")
                 }
-                .width(28)
+                .width(24)
             }
-            Text("Список проверяется при запуске приложения и затем раз в 12 часов, пока оно открыто. Порт можно указать для любых TLS-сервисов (IMAPS 993, SMTPS 465 и т.п.); STARTTLS не поддерживается.")
+            Text("Список проверяется при запуске приложения и затем раз в 12 часов, пока оно открыто. Порт можно указать для любых TLS-сервисов (IMAPS 993, SMTPS 465 и т.п.); STARTTLS не поддерживается. Срок домена программа раз в сутки спрашивает у его реестра; некоторые реестры, например .de, его не сообщают.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .task { if model.results.isEmpty, !model.targets.isEmpty { await model.checkAll() } }
