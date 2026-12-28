@@ -90,6 +90,8 @@ func serve(code: String, port: Int, ready: () -> Void = {}) -> Never {
 func daemon() -> Never {
     guard geteuid() == 0, let code = savedCode() else { fail("Код доступа не найден, установите агента заново") }
     if let n = try? FileManager.default.attributesOfItem(atPath: logFile)[.size] as? Int, n > 1_000_000 { truncate(logFile, 0) }
+    // Пока права ещё есть: запись могли удалить или запретить.
+    if !firewallOpen() { log("Агента не было в разрешённых брандмауэра, добавляю"); allowInFirewall() }
     serve(code: code, port: LanSpeed.port) {
         guard let u = getpwnam("nobody") else { fail("Нет пользователя nobody") }
         let uid = u.pointee.pw_uid, gid = u.pointee.pw_gid
@@ -98,6 +100,27 @@ func daemon() -> Never {
 }
 
 let firewall = "/usr/libexec/ApplicationFirewall/socketfilterfw"
+
+/// Правило ставим и при выключенном брандмауэре: включат его позже — агент останется доступен.
+/// Старую запись убираем: после обновления файла она может к нему уже не подходить.
+@discardableResult
+func allowInFirewall() -> Bool {
+    if inFirewall() { run(firewall, ["--remove", binary]) }
+    run(firewall, ["--add", binary]); run(firewall, ["--unblockapp", binary])
+    return firewallOpen()
+}
+func inFirewall() -> Bool { run(firewall, ["--listapps"]).out.contains(binary) }
+func firewallOpen() -> Bool { inFirewall() && run(firewall, ["--getappblocked", binary]).out.contains("permitted") }
+
+/// Что скажет пользователю install и status.
+func firewallNote() -> String {
+    let state = run(firewall, ["--getglobalstate"]).out
+    if state.contains("State = 2") || run(firewall, ["--getblockall"]).out.contains("enabled") {
+        return "Брандмауэр macOS блокирует все входящие подключения, агент будет недоступен.\nВыключите это в «Системные настройки → Сеть → Брандмауэр → Параметры»."
+    }
+    guard firewallOpen() else { return "Не удалось добавить агента в разрешённые брандмауэра. Сделайте это в «Системные настройки → Сеть → Брандмауэр → Параметры»." }
+    return "Брандмауэр macOS: агент в разрешённых" + (state.contains("disabled") ? " (сейчас брандмауэр выключен)." : ".")
+}
 
 func bootout() {
     guard run("/bin/launchctl", ["print", "system/\(label)"]).code == 0 else { return }
@@ -157,10 +180,8 @@ func install() {
                                   "ProcessType": "Interactive", "StandardOutPath": logFile, "StandardErrorPath": logFile]
         try write(try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0), plist, 0o644)
         // Включённый брандмауэр macOS иначе молча отбрасывает подключения к неподписанной программе.
-        if run(firewall, ["--getglobalstate"]).out.contains("enabled") {
-            run(firewall, ["--add", binary]); run(firewall, ["--unblockapp", binary])
-            print("Брандмауэр macOS включён: агент добавлен в разрешённые.")
-        }
+        allowInFirewall()
+        print(firewallNote())
         try bootstrap()
     } catch { fail("Не удалось установить: \(error.localizedDescription)") }
     if let e = answers(key, 15) { print("Агент установлен, но пока не отвечает: \(e).\nЖурнал: \(logFile)") } else { print("Агент установлен и отвечает. Он запускается вместе с системой.") }
@@ -170,7 +191,7 @@ func install() {
 func uninstall() {
     needRoot("uninstall")
     bootout()
-    if FileManager.default.fileExists(atPath: binary), run(firewall, ["--listapps"]).out.contains(binary) { run(firewall, ["--remove", binary]) }
+    if FileManager.default.fileExists(atPath: binary), inFirewall() { run(firewall, ["--remove", binary]) }
     for f in [plist, binary, codeFile, logFile] { unlink(f) }
     rmdir(folder)
     print("Агент удалён.")
@@ -179,6 +200,8 @@ func uninstall() {
 func status() {
     needRoot("status")
     guard let code = savedCode() else { fail("Агент не установлен. Установить: sudo ./sysadmin-agent install") }
+    if !firewallOpen() { print("Агента не было в разрешённых брандмауэра, добавляю."); allowInFirewall() }
+    print(firewallNote())
     print(answers(code, 1).map { "Агент установлен, но не отвечает: \($0)" } ?? "Агент работает.")
     summary(code)
 }

@@ -24,6 +24,7 @@ namespace SysAdminAgent
         static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Id);
         static readonly string Exe = Path.Combine(Folder, Id + ".exe"), CodeFile = Path.Combine(Folder, "code.txt"), LogFile = Path.Combine(Folder, "agent.log");
         static string[] _args = [];
+        static readonly Firewall Fw = new(Title, Exe, LanSpeed.Port, (exe, a) => Run(exe, a), () => OperatingSystem.IsWindows() ? Firewall.Registry() : []);
 
         sealed class Fail(string text) : Exception(text);
 
@@ -40,7 +41,7 @@ namespace SysAdminAgent
             try
             {
                 if (command == "run") { RunHere(); return 0; }
-                if (command is not ("" or "menu" or "install" or "uninstall" or "status" or "newcode")) { Help(); return command == "help" ? 0 : 1; }
+                if (command is not ("" or "menu" or "install" or "uninstall" or "status" or "newcode" or "firewall")) { Help(); return command == "help" ? 0 : 1; }
                 if (!OperatingSystem.IsWindows()) throw new Fail("Служба работает только в Windows. Здесь доступна команда run");
                 if (command == "" && Console.IsInputRedirected) { Help(); return 1; }
                 if (!Environment.IsPrivilegedProcess) return Elevate(command);
@@ -50,6 +51,7 @@ namespace SysAdminAgent
                     case "uninstall": Uninstall(); break;
                     case "status": Status(); break;
                     case "newcode": NewCode(); break;
+                    case "firewall": FirewallMenu(); break;
                     default: Menu(); break;
                 }
                 Pause();
@@ -70,8 +72,12 @@ namespace SysAdminAgent
               SysAdminAgent.exe install [--code КОД]    установить службу и запускать вместе с системой
               SysAdminAgent.exe status                  работает ли, адрес и код
               SysAdminAgent.exe newcode [--code КОД]    сменить код
+              SysAdminAgent.exe firewall                проверить правило брандмауэра и поставить заново
               SysAdminAgent.exe uninstall               удалить полностью
               SysAdminAgent.exe run [--code КОД]        поработать без установки, до Ctrl+C
+
+            Правило брандмауэра добавляется само и действует в частных сетях и сетях домена.
+            Ключ --public (для install и firewall) открывает порт и в общедоступных, --private закрывает обратно.
 
             Порт {LanSpeed.Port}, TCP и UDP. Пускает только из локальной сети и только по коду.
             """);
@@ -105,7 +111,7 @@ namespace SysAdminAgent
             {
                 var installed = SavedCode() != null;
                 Console.WriteLine($"\n{Title}: {(installed ? "установлен" : "не установлен")}\n");
-                Console.WriteLine(installed ? "  1 — состояние, адрес и код\n  2 — сменить код\n  3 — обновить агента этим файлом\n  4 — удалить\n  0 — выход" : "  1 — установить\n  0 — выход");
+                Console.WriteLine(installed ? "  1 — состояние, адрес и код\n  2 — сменить код\n  3 — обновить агента этим файлом\n  4 — удалить\n  5 — брандмауэр\n  0 — выход" : "  1 — установить\n  0 — выход");
                 Console.Write("\nВыберите: ");
                 var k = Console.ReadLine()?.Trim();
                 if (k is null or "0" or "") return;
@@ -117,6 +123,7 @@ namespace SysAdminAgent
                         case (true, "1"): Status(); break;
                         case (true, "2"): NewCode(); break;
                         case (true, "4"): Uninstall(); break;
+                        case (true, "5"): FirewallMenu(); break;
                     }
                 }
                 catch (Exception e) when (e is Fail or LanSpeedException or IOException or UnauthorizedAccessException) { Console.WriteLine(e.Message); }
@@ -162,10 +169,8 @@ namespace SysAdminAgent
             Run("sc.exe", "description", Id, "Отвечает на замеры «Скорость LAN» из SysAdmin Tool. Только локальная сеть, только по коду доступа.");
             Run("sc.exe", "failure", Id, "reset=", "86400", "actions=", "restart/5000/restart/30000/restart/60000");
 
-            Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", $"name={Title}");
-            foreach (var proto in new[] { "TCP", "UDP" })
-                Must("Не удалось добавить правило брандмауэра", "netsh.exe", "advfirewall", "firewall", "add", "rule", $"name={Title}", "dir=in", "action=allow", $"program={Exe}",
-                    $"protocol={proto}", $"localport={LanSpeed.Port}", "profile=private,domain", "remoteip=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10");
+            // Обновление не меняет прежний выбор про общедоступные сети. С --code установка идёт без вопросов.
+            OpenPort(Wanted() ?? (Fw.Read().Public || (Option("--code") == null && PublicNetwork() && AskPublic())));
 
             void Reg(string name, string type, string value) => Run("reg.exe", "add", UninstallKey, "/v", name, "/t", type, "/d", value, "/f");
             Reg("DisplayName", "REG_SZ", Title);
@@ -217,7 +222,7 @@ namespace SysAdminAgent
         {
             StopService();
             if (Run("sc.exe", "query", Id).Code == 0) Must("Не удалось удалить службу", "sc.exe", "delete", Id);
-            Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", $"name={Title}");
+            Fw.Remove();
             Run("reg.exe", "delete", UninstallKey, "/f");
             File.Delete(CodeFile); File.Delete(LogFile);
             if (string.Equals(Environment.ProcessPath, Exe, StringComparison.OrdinalIgnoreCase))
@@ -234,9 +239,49 @@ namespace SysAdminAgent
             Console.WriteLine("Агент удалён: служба, правило брандмауэра, код и журнал.");
         }
 
+        /// <summary>Выбор из командной строки или null.</summary>
+        static bool? Wanted() => _args.Contains("--public") ? true : _args.Contains("--private") ? false : null;
+
+        static bool PublicNetwork() => Run("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "(Get-NetConnectionProfile).NetworkCategory").Out.Contains("Public");
+
+        static bool AskPublic()
+        {
+            if (Console.IsInputRedirected) return false;
+            Console.Write($"""
+
+                Эта сеть помечена в Windows как общедоступная, в таких сетях порт закрыт.
+                Если это ваша сеть, лучше сделать её частной в «Параметрах Windows». Или откройте порт {LanSpeed.Port} и в общедоступных сетях:
+                тогда агент будет отвечать и в чужих, например в гостинице, но по-прежнему только по коду.
+                  1 — открыть и в общедоступных, Enter — только в частных: 
+                """);
+            return Console.ReadLine()?.Trim() == "1";
+        }
+
+        static void OpenPort(bool everywhere)
+        {
+            if (Fw.Allow(everywhere) is { } e) throw new Fail($"Не удалось добавить правило брандмауэра: {e}");
+            Console.WriteLine($"Брандмауэр: порт {LanSpeed.Port} открыт {(everywhere ? "во всех сетях" : "в частных сетях и сетях домена")}.");
+        }
+
+        /// <summary>Правило могли удалить, выключить или перекрыть запрещающим: ставим заново.</summary>
+        static void RepairFirewall()
+        {
+            var s = Fw.Read();
+            if (s.Good) return;
+            Console.WriteLine(s.Blocked ? "Брандмауэр запрещал агенту подключения, исправляю." : "Правила брандмауэра не было, добавляю.");
+            OpenPort(s.Public);
+        }
+
+        static void FirewallMenu()
+        {
+            if (SavedCode() == null) throw new Fail("Агент не установлен");
+            OpenPort(Wanted() ?? (PublicNetwork() ? AskPublic() : Fw.Read().Public));
+        }
+
         static void Status()
         {
             var code = SavedCode() ?? throw new Fail("Агент не установлен");
+            RepairFirewall();
             Console.WriteLine(Answers(code, 1) is { } e ? $"Агент установлен, но не отвечает: {e}\nЖурнал: {LogFile}" : "Агент работает.");
             Summary(code);
         }
@@ -245,7 +290,7 @@ namespace SysAdminAgent
         {
             if (SavedCode() == null) throw new Fail("Агент не установлен");
             var code = Option("--code") is { } c ? Checked(c) : AskCode();
-            StopService(); SaveCode(code);
+            StopService(); SaveCode(code); RepairFirewall();
             Must("Служба не запустилась", "sc.exe", "start", Id);
             Console.WriteLine("Код изменён, старый больше не подходит.");
             Summary(code);
@@ -273,8 +318,8 @@ namespace SysAdminAgent
 
                 В SysAdmin Tool откройте «Скорость LAN», введите код в поле «Код агента», нажмите «Найти» и «Начать замер».
                 """);
-            if (OperatingSystem.IsWindows() && Run("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "(Get-NetConnectionProfile).NetworkCategory").Out.Contains("Public"))
-                Console.WriteLine("\nСеть помечена в Windows как общедоступная, поэтому брандмауэр не пустит к агенту. Если это ваша сеть, сделайте её частной:\n«Параметры → Сеть и Интернет → свойства подключения → Частная сеть».");
+            if (OperatingSystem.IsWindows() && !Fw.Read().Public && PublicNetwork())
+                Console.WriteLine("\nСеть помечена в Windows как общедоступная, поэтому брандмауэр не пустит к агенту. Если это ваша сеть, сделайте её частной:\n«Параметры → Сеть и Интернет → свойства подключения → Частная сеть». Или откройте порт и в общедоступных: SysAdminAgent.exe firewall --public");
         }
 
         static void RunHere()
