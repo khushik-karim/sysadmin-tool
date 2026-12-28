@@ -119,7 +119,7 @@ object Ber {
 }
 
 /** Один опрашиваемый узел. Методы блокируют поток: вызывать из IO и по одному. */
-class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolean) : AutoCloseable {
+class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolean, private val timeoutMs: Int = TIMEOUT_MS, private val tries: Int = TRIES) : AutoCloseable {
     class Row(val oid: SnmpOid, val value: SnmpValue)
 
     private val s = DatagramSocket()
@@ -145,12 +145,12 @@ class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolea
         val body = Ber.int(id) + Ber.int(0) + Ber.int(maxRep) + Ber.tlv(0x30, binds)
         val msg = Ber.tlv(0x30, Ber.int(if (v2) 1 else 0) + Ber.tlv(4, comm) + Ber.tlv(pdu, body))
         var refused = false
-        repeat(TRIES) {
+        repeat(tries) {
             check()
             try { s.send(DatagramPacket(msg, msg.size)) }
             catch (e: PortUnreachableException) { refused = true; Thread.sleep(200); return@repeat }
             catch (e: java.io.IOException) { check(); Thread.sleep(200); return@repeat }
-            val until = System.nanoTime() / 1_000_000 + TIMEOUT_MS
+            val until = System.nanoTime() / 1_000_000 + timeoutMs
             while (true) {
                 val left = until - System.nanoTime() / 1_000_000
                 if (left <= 0) break
@@ -201,7 +201,7 @@ class SnmpClient(host: InetAddress, port: Int, community: String, val v2: Boolea
     }
 
     companion object {
-        private const val TIMEOUT_MS = 2000L
+        private const val TIMEOUT_MS = 2000
         private const val TRIES = 3
 
         fun parse(s: String): SnmpOid = s.split('.').filter { it.isNotEmpty() }.map { it.toLong() }

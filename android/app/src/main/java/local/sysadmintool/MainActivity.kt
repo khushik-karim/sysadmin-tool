@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.GridOn
@@ -186,6 +187,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     SNMP("SNMP", "Нагрузка портов, ошибки, температура устройства", Icons.Filled.Router, "Диагностика"),
     DHCP("Проверка DHCP", "Кто выдал адрес этому телефону", Icons.Filled.Dns, "Диагностика"),
     PORTS("Сканер портов", "TCP connect-сканирование", Icons.Filled.SettingsEthernet, "Диагностика"),
+    SECURITY("Проверка безопасности", "Опасные службы в сети и ошибки в настройках", Icons.Filled.Shield, "Диагностика"),
     DNS("DNS Lookup", "Записи DNS и сравнение резолверов", Icons.Filled.Language, "DNS и веб"),
     WHOIS("Whois", "Данные о домене, IP или AS", Icons.Filled.Person, "DNS и веб"),
     PROPAGATION("Распространение DNS", "Запись у 21 DNS-сервера в разных странах", Icons.Filled.Public, "DNS и веб"),
@@ -228,6 +230,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val internet = InetState(app, viewModelScope)
     val certs = CertsState.get(app)
     val configs = local.sysadmintool.core.ConfigWatch.get(app).also { it.start(); local.sysadmintool.core.Digest.get(app).start() }
+    val security = local.sysadmintool.tools.SecurityState(app, viewModelScope, lan, configs)
     // Общий на всё приложение: в фоне им пользуется служба, когда экранов уже нет.
     val monitor = MonitorState.get(app).also { it.resumeIfNeeded() }
     val dnsbl = DnsblState(app, viewModelScope)
@@ -423,6 +426,7 @@ private fun ToolPane(
                 Tool.MTR -> MtrScreen(vm.mtr)
                 Tool.SNMP -> SnmpScreen(vm.snmp)
                 Tool.PORTS -> PortScanScreen(vm.ports)
+                Tool.SECURITY -> local.sysadmintool.tools.SecurityScreen(vm.security)
                 Tool.DNS -> DnsScreen(vm.dns)
                 Tool.WHOIS -> WhoisScreen(vm.whois)
                 Tool.HTTP -> HttpScreen(vm.http)
@@ -545,6 +549,7 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.INTERNET -> { { vm.internet.report() } }
     Tool.MONITOR -> { { vm.monitor.report() } }
     Tool.PORTS -> { { vm.ports.report() } }
+    Tool.SECURITY -> { { vm.security.report() } }
     Tool.DNS -> { { vm.dns.report() } }
     Tool.WHOIS -> { { vm.whois.report() } }
     Tool.PROPAGATION -> { { vm.propagation.report() } }

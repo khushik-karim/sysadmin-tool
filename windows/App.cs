@@ -101,6 +101,7 @@ public static class ToolList
         new("snmp", "SNMP", "Нагрузка портов, ошибки, время работы и температура роутера, коммутатора или сервера", MaterialIconKind.Gauge, "Диагностика", () => new SnmpTool()),
         new("dhcp", "Проверка DHCP", "Какие серверы раздают адреса в вашей сети и нет ли среди них лишнего", MaterialIconKind.Server, "Диагностика", () => new DhcpTool()),
         new("portscan", "Сканер портов", "TCP connect-сканирование. Сканируйте только свои узлы или с разрешения владельца.", MaterialIconKind.DoorOpen, "Диагностика", () => new PortScanTool()),
+        new("security", "Проверка безопасности", "Опасные службы у устройств сети и ошибки в сохранённых настройках", MaterialIconKind.ShieldSearch, "Диагностика", () => new SecurityTool()),
         new("dns", "DNS Lookup", "Запросы DNS-записей и сравнение публичных резолверов", MaterialIconKind.Web, "DNS и веб", () => new DnsTool()),
         new("whois", "Whois", "Регистрационные данные домена, IP-адреса или AS", MaterialIconKind.CardAccountDetails, "DNS и веб", () => new WhoisTool()),
         new("propagation", "Распространение DNS", $"Одна запись у {PublicResolvers.All.Length} публичных DNS-серверов в разных странах: обновилась ли она везде", MaterialIconKind.Earth, "DNS и веб", () => new PropagationTool()),
@@ -365,7 +366,7 @@ public sealed class MainWindow : Window
         {
             "overview" => typeof(OverviewTool), "wifi" => typeof(WifiTool), "lan" => typeof(LanTool), "netmap" => typeof(NetMapTool), "zone" => typeof(ZoneTool), "discovery" => typeof(DiscoveryTool),
             "ping" => typeof(PingTool), "traceroute" => typeof(TraceTool), "mtr" => typeof(MtrTool), "snmp" => typeof(SnmpTool), "speedtest" => typeof(SpeedTestTool), "lanspeed" => typeof(LanSpeedTool), "dhcp" => typeof(DhcpTool), "internet" => typeof(InetTool),
-            "monitor" => typeof(MonitorTool), "portscan" => typeof(PortScanTool), "dns" => typeof(DnsTool), "whois" => typeof(WhoisTool),
+            "monitor" => typeof(MonitorTool), "portscan" => typeof(PortScanTool), "security" => typeof(SecurityTool), "dns" => typeof(DnsTool), "whois" => typeof(WhoisTool),
             "propagation" => typeof(PropagationTool), "http" => typeof(HttpTool), "certs" => typeof(CertsTool), "mail" => typeof(MailTool),
             "dnsbl" => typeof(DnsblTool), "ipcalc" => typeof(IpCalcTool), "wol" => typeof(WolTool), "backup" => typeof(BackupTool), "configs" => typeof(ConfigTool), _ => typeof(ConvertersTool),
         };

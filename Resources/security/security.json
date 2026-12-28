@@ -1,0 +1,911 @@
+{
+ "ports": [
+  {
+   "port": 21,
+   "level": 1,
+   "title": "Открыт FTP",
+   "advice": "FTP передаёт пароль и файлы без шифрования. Замените на SFTP или отключите."
+  },
+  {
+   "port": 22,
+   "title": "",
+   "advice": "",
+   "expect": "^SSH-1\\.",
+   "hit": {
+    "level": 2,
+    "title": "SSH старой версии 1",
+    "advice": "Протокол SSH 1 взломан. Включите только версию 2 или обновите прошивку."
+   }
+  },
+  {
+   "port": 23,
+   "level": 2,
+   "title": "Открыт Telnet",
+   "advice": "Telnet передаёт пароль открытым текстом. Отключите его и управляйте по SSH."
+  },
+  {
+   "port": 513,
+   "level": 1,
+   "title": "Открыт rlogin",
+   "advice": "Устаревший вход без шифрования. Отключите службу и используйте SSH."
+  },
+  {
+   "port": 514,
+   "level": 1,
+   "title": "Открыт rsh",
+   "advice": "Устаревший удалённый запуск команд без шифрования. Отключите службу и используйте SSH."
+  },
+  {
+   "port": 873,
+   "level": 0,
+   "title": "Открыт rsync",
+   "advice": "Проверьте, что для папок задан пароль и доступ разрешён только нужным адресам."
+  },
+  {
+   "port": 1433,
+   "level": 1,
+   "title": "База MS SQL доступна из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных."
+  },
+  {
+   "port": 1521,
+   "level": 1,
+   "title": "База Oracle доступна из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных."
+  },
+  {
+   "port": 1883,
+   "level": 0,
+   "title": "MQTT без шифрования",
+   "advice": "Датчики и умный дом передают данные открытым текстом. По возможности включите TLS (порт 8883).",
+   "send": "\u0010\f\u0000\u0004MQTT\u0004\u0002\u0000<\u0000\u0000",
+   "expect": "^\\x20\\x02[\\x00\\x01]\\x00",
+   "hit": {
+    "level": 2,
+    "title": "MQTT пускает без пароля",
+    "advice": "Любой в сети может читать данные и управлять устройствами. Задайте пароль и запретите анонимный вход."
+   }
+  },
+  {
+   "port": 2049,
+   "level": 0,
+   "title": "Открыт NFS",
+   "advice": "Проверьте, что папки отданы только нужным адресам, а не всей сети."
+  },
+  {
+   "port": 2375,
+   "level": 1,
+   "title": "Открыт порт Docker без TLS",
+   "advice": "Закройте порт 2375 или включите TLS с проверкой сертификата.",
+   "send": "GET /version HTTP/1.0\r\n\r\n",
+   "expect": "ApiVersion",
+   "hit": {
+    "level": 2,
+    "title": "Docker управляется без пароля",
+    "advice": "Любой в сети получает полные права на этом сервере. Срочно закройте порт 2375 или включите TLS с проверкой сертификата."
+   }
+  },
+  {
+   "port": 3306,
+   "level": 1,
+   "title": "База MySQL доступна из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных."
+  },
+  {
+   "port": 3389,
+   "level": 0,
+   "title": "Открыт удалённый рабочий стол (RDP)",
+   "advice": "Разрешите RDP только с компьютеров администраторов, включите проверку подлинности на уровне сети (NLA). Не открывайте его в интернет."
+  },
+  {
+   "port": 4786,
+   "level": 2,
+   "title": "Открыт Cisco Smart Install",
+   "advice": "Через него можно забрать и заменить настройки коммутатора без пароля. Выполните no vstack."
+  },
+  {
+   "port": 5432,
+   "level": 1,
+   "title": "База PostgreSQL доступна из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных."
+  },
+  {
+   "port": 5555,
+   "level": 1,
+   "title": "Похоже, открыта отладка Android (ADB)",
+   "advice": "Через неё можно управлять устройством. Выключите «Отладку по Wi-Fi» в параметрах разработчика."
+  },
+  {
+   "port": 5900,
+   "level": 1,
+   "title": "Открыт VNC",
+   "advice": "VNC слабо защищён. Разрешите его только с нужных адресов или включайте через VPN либо SSH.",
+   "send": "RFB 003.008\n",
+   "expect": "^RFB 003\\.\\d{3}\\n[\\x01-\\x20][\\s\\S]*\\x01",
+   "hit": {
+    "level": 2,
+    "title": "VNC пускает без пароля",
+    "advice": "Любой в сети видит экран и управляет компьютером. Задайте пароль или отключите VNC."
+   }
+  },
+  {
+   "port": 5985,
+   "level": 0,
+   "title": "Открыто удалённое управление Windows (WinRM)",
+   "advice": "Если оно не нужно, отключите. Если нужно, разрешите только с адресов администраторов."
+  },
+  {
+   "port": 6379,
+   "level": 1,
+   "title": "База Redis доступна из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных.",
+   "send": "PING\r\n",
+   "expect": "^\\+PONG",
+   "hit": {
+    "level": 2,
+    "title": "Redis отвечает без пароля",
+    "advice": "Через открытый Redis можно захватить сервер. Задайте пароль (requirepass) и закройте порт для сети."
+   }
+  },
+  {
+   "port": 7547,
+   "level": 0,
+   "title": "Открыто удалённое управление провайдера (TR-069)",
+   "advice": "Обычно им пользуется провайдер. Если роутер ваш, отключите TR-069 (CWMP) в его настройках."
+  },
+  {
+   "port": 9200,
+   "level": 1,
+   "title": "Elasticsearch доступен из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных.",
+   "send": "GET / HTTP/1.0\r\n\r\n",
+   "expect": "cluster_name",
+   "hit": {
+    "level": 2,
+    "title": "Elasticsearch отвечает без пароля",
+    "advice": "Любой в сети может читать и удалять данные. Включите вход по паролю и закройте порт."
+   }
+  },
+  {
+   "port": 11211,
+   "level": 1,
+   "title": "Memcached доступен из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных.",
+   "send": "version\r\n",
+   "expect": "^VERSION ",
+   "hit": {
+    "level": 2,
+    "title": "Memcached отвечает без пароля",
+    "advice": "Любой в сети может читать данные из кэша. Оставьте доступ только с самого сервера (-l 127.0.0.1)."
+   }
+  },
+  {
+   "port": 27017,
+   "level": 1,
+   "title": "База MongoDB доступна из сети",
+   "advice": "Разрешите подключение только с серверов, которым нужна база, и закройте порт брандмауэром для остальных. Проверьте, что включён вход по паролю."
+  }
+ ],
+ "web": {
+  "ports": [
+   80,
+   81,
+   8000,
+   8080,
+   8081,
+   8888
+  ],
+  "level": 1,
+  "title": "Страница входа без шифрования",
+  "advice": "Пароль уходит по сети открытым текстом. Включите на устройстве HTTPS и отключите вход по HTTP."
+ },
+ "snmp": [
+  {
+   "community": "public",
+   "level": 1,
+   "title": "SNMP отвечает на строку public",
+   "advice": "Любой в сети видит сведения об устройстве. Задайте свою строку доступа, разрешите SNMP только с адреса мониторинга или отключите."
+  },
+  {
+   "community": "private",
+   "level": 2,
+   "title": "SNMP отвечает на строку private",
+   "advice": "Эта стандартная строка часто разрешает менять настройки. Смените её или отключите SNMP."
+  }
+ ],
+ "rules": [
+  {
+   "id": "telnet",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 2,
+   "title": "Включён Telnet",
+   "advice": "Telnet передаёт пароль открытым текстом. Выполните: /ip service set telnet disabled=yes",
+   "only": "^/(ip|interface|system)",
+   "unless": "^/ip service \\| set telnet (.*\\s)?disabled=yes"
+  },
+  {
+   "id": "ftp",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 1,
+   "title": "Включён FTP",
+   "advice": "FTP работает без шифрования. Выполните: /ip service set ftp disabled=yes",
+   "only": "^/(ip|interface|system)",
+   "unless": "^/ip service \\| set ftp (.*\\s)?disabled=yes"
+  },
+  {
+   "id": "http",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 1,
+   "title": "Управление через веб без шифрования",
+   "advice": "Пользуйтесь WinBox или HTTPS (www-ssl) и выполните: /ip service set www disabled=yes",
+   "only": "^/(ip|interface|system)",
+   "unless": "^/ip service \\| set www (.*\\s)?disabled=yes"
+  },
+  {
+   "id": "api",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 0,
+   "title": "Включён API без шифрования",
+   "advice": "Если API не нужен, выполните: /ip service set api disabled=yes",
+   "only": "^/(ip|interface|system)",
+   "unless": "^/ip service \\| set api (.*\\s)?disabled=yes"
+  },
+  {
+   "id": "input",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 2,
+   "title": "Нет правила, запрещающего вход на роутер",
+   "advice": "В /ip firewall filter нет запрета в цепочке input, поэтому управление может быть видно из интернета. Разрешите нужное и добавьте последним правило drop для внешнего интерфейса.",
+   "only": "^/ip firewall nat \\| add (?!.*disabled=yes).*action=masquerade",
+   "unless": "^/ip firewall filter \\| add (?!.*disabled=yes)(?=.*action=(drop|reject))(?=.*chain=input)"
+  },
+  {
+   "id": "wan",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 2,
+   "title": "Управление разрешено без ограничения по адресу",
+   "advice": "Правило пускает на порт управления с любых адресов, возможно и из интернета. Укажите src-address-list или внутренний интерфейс, а извне заходите через VPN.",
+   "find": "^/ip firewall filter \\| add (?!.*disabled=yes)(?!.*src-address)(?!.*in-interface-list=LAN)(?!.*in-interface=\\S*(bridge|vlan|lan))(?=.*action=accept)(?=.*chain=input).*[ ,]?dst-port=(\\d+[,-])*(21|22|23|80|443|8291|8728|8729)(?!\\d)"
+  },
+  {
+   "id": "dns",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 1,
+   "title": "Роутер отвечает на DNS-запросы всем",
+   "advice": "Без запрета в цепочке input его DNS могут использовать для атак. Закройте порт 53 со стороны интернета.",
+   "find": "^/ip dns \\| set .*allow-remote-requests=yes",
+   "unless": "^/ip firewall filter \\| add (?!.*disabled=yes)(?=.*action=(drop|reject))(?=.*chain=input)"
+  },
+  {
+   "id": "community",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 2,
+   "title": "Стандартная строка SNMP",
+   "advice": "Строку public или private пробуют первой. Задайте свою и ограничьте адреса, а лучше перейдите на SNMPv3.",
+   "only": "^/snmp \\| set .*enabled=yes",
+   "unless": "^/snmp community \\| set .*name=(?!\\\"?(public|private)\\\"?(\\s|$))"
+  },
+  {
+   "id": "rw",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 2,
+   "title": "SNMP разрешает менять настройки",
+   "advice": "Оставьте для SNMP только чтение.",
+   "find": "^/snmp community \\| (add|set) .*write-access=yes",
+   "only": "^/snmp \\| set .*enabled=yes"
+  },
+  {
+   "id": "socks",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 2,
+   "title": "Включён SOCKS-прокси",
+   "advice": "Его часто включают взломщики. Если вы его не настраивали, проверьте роутер: пользователей, скрипты и расписание. Отключить: /ip socks set enabled=no",
+   "find": "^/ip socks \\| set .*enabled=yes"
+  },
+  {
+   "id": "proxy",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 1,
+   "title": "Включён веб-прокси",
+   "advice": "Убедитесь, что он нужен и закрыт со стороны интернета. Отключить: /ip proxy set enabled=no",
+   "find": "^/ip proxy \\| set .*enabled=yes"
+  },
+  {
+   "id": "upnp",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 1,
+   "title": "Включён UPnP",
+   "advice": "Программы в сети сами открывают порты в интернет. Отключить: /ip upnp set enabled=no",
+   "find": "^/ip upnp \\| set .*enabled=yes"
+  },
+  {
+   "id": "pptp",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 1,
+   "title": "Включён сервер PPTP",
+   "advice": "Защита PPTP взломана. Перейдите на WireGuard, L2TP/IPsec или SSTP.",
+   "find": "^/interface pptp-server server \\| set .*enabled=yes"
+  },
+  {
+   "id": "old",
+   "kinds": [
+    "mikrotik"
+   ],
+   "level": 1,
+   "title": "Старая версия RouterOS",
+   "advice": "В ней есть известные уязвимости. Сделайте копию настроек и обновите до свежей версии.",
+   "find": "by RouterOS ([3-5]\\.|6\\.(\\d|[1-3]\\d|4[0-7])(?!\\d))"
+  },
+  {
+   "id": "telnet",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 2,
+   "title": "Включён Telnet",
+   "advice": "Telnet передаёт пароль открытым текстом. В line vty задайте: transport input ssh",
+   "find": "^line vty .*\\| transport input .*\\b(telnet|all)\\b"
+  },
+  {
+   "id": "nologin",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 2,
+   "title": "Удалённый вход без пароля",
+   "advice": "В line vty задайте login local или aaa и создайте пользователя с паролем.",
+   "find": "^line vty .*\\| no login$"
+  },
+  {
+   "id": "enable",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 1,
+   "title": "Пароль enable хранится ненадёжно",
+   "advice": "Замените enable password на enable secret.",
+   "find": "^enable password "
+  },
+  {
+   "id": "weakpw",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 1,
+   "title": "Пароли легко расшифровать",
+   "advice": "Пароли типов 0 и 7 восстанавливаются за секунду. Используйте username … secret.",
+   "find": "^(username .* password |line .*\\| password )"
+  },
+  {
+   "id": "plain",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 1,
+   "title": "Пароли хранятся открытым текстом",
+   "advice": "Включите service password-encryption, а для пользователей используйте secret.",
+   "find": "^no service password-encryption"
+  },
+  {
+   "id": "community",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 2,
+   "title": "Стандартная строка SNMP",
+   "advice": "Строку public или private пробуют первой. Задайте свою и ограничьте адреса, а лучше перейдите на SNMPv3.",
+   "find": "^snmp-server community (public|private)( |$)"
+  },
+  {
+   "id": "rw",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 2,
+   "title": "SNMP разрешает менять настройки",
+   "advice": "Оставьте для SNMP только чтение.",
+   "find": "^snmp-server community \\S+ (view \\S+ )?RW( |$)"
+  },
+  {
+   "id": "http",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 1,
+   "title": "Управление через веб без шифрования",
+   "advice": "Выполните no ip http server. Если веб нужен, оставьте ip http secure-server.",
+   "find": "^ip http server$"
+  },
+  {
+   "id": "ssh1",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 2,
+   "title": "SSH старой версии 1",
+   "advice": "Выполните ip ssh version 2.",
+   "find": "^ip ssh version 1$"
+  },
+  {
+   "id": "small",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 1,
+   "title": "Включены устаревшие службы",
+   "advice": "Отключите finger и small-servers: они не нужны и помогают атакующему.",
+   "find": "^(ip finger|service (finger|tcp-small-servers|udp-small-servers))"
+  },
+  {
+   "id": "timeout",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 1,
+   "title": "Сеанс управления никогда не закрывается",
+   "advice": "Забытым сеансом может воспользоваться другой человек. Задайте, например, exec-timeout 10 0.",
+   "find": "^line .*\\| exec-timeout 0( 0)?$"
+  },
+  {
+   "id": "acl",
+   "kinds": [
+    "cisco"
+   ],
+   "level": 0,
+   "title": "Вход на устройство не ограничен по адресам",
+   "advice": "Разрешите управление только из сети администраторов: access-class в line vty.",
+   "only": "^line vty ",
+   "unless": "^line vty .*\\| (ipv6 )?access-class "
+  },
+  {
+   "id": "telnet",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 2,
+   "title": "Включён Telnet",
+   "advice": "Telnet передаёт пароль открытым текстом. Выполните undo telnet server enable и в user-interface vty задайте protocol inbound ssh.",
+   "find": "^(telnet (ipv6 )?server enable|user-interface vty .*\\| protocol inbound (telnet|all))"
+  },
+  {
+   "id": "nologin",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 2,
+   "title": "Удалённый вход без пароля",
+   "advice": "В user-interface vty задайте authentication-mode aaa.",
+   "find": "^user-interface vty .*\\| authentication-mode none"
+  },
+  {
+   "id": "simple",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 2,
+   "title": "Пароль хранится открытым текстом",
+   "advice": "Задайте пароль заново с irreversible-cipher.",
+   "find": "password simple "
+  },
+  {
+   "id": "community",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 2,
+   "title": "Стандартная строка SNMP",
+   "advice": "Строку public или private пробуют первой. Задайте свою и ограничьте адреса, а лучше перейдите на SNMPv3.",
+   "find": "^snmp-agent community (read |write )?(simple )?(public|private)( |$)"
+  },
+  {
+   "id": "rw",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 2,
+   "title": "SNMP разрешает менять настройки",
+   "advice": "Оставьте для SNMP только чтение.",
+   "find": "^snmp-agent community write "
+  },
+  {
+   "id": "snmpver",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 0,
+   "title": "SNMP без шифрования",
+   "advice": "Версии v1 и v2c передают строку доступа открытым текстом. По возможности оставьте только v3.",
+   "find": "^snmp-agent sys-info version .*(v1|v2c|all)"
+  },
+  {
+   "id": "ftp",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 1,
+   "title": "Включён FTP",
+   "advice": "Выполните undo ftp server и используйте SFTP.",
+   "find": "^ftp (ipv6 )?server enable"
+  },
+  {
+   "id": "http",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 1,
+   "title": "Управление через веб без шифрования",
+   "advice": "Выполните undo http server enable и оставьте только http secure-server.",
+   "find": "^http server enable"
+  },
+  {
+   "id": "acl",
+   "kinds": [
+    "huawei"
+   ],
+   "level": 0,
+   "title": "Вход на устройство не ограничен по адресам",
+   "advice": "Разрешите управление только из сети администраторов: acl … inbound в user-interface vty.",
+   "only": "^user-interface vty ",
+   "unless": "^user-interface vty .*\\| acl .*inbound"
+  },
+  {
+   "id": "telnet",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 2,
+   "title": "Включён Telnet",
+   "advice": "Telnet передаёт пароль открытым текстом. Выполните delete system services telnet.",
+   "find": "^set system services telnet"
+  },
+  {
+   "id": "ftp",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 1,
+   "title": "Включён FTP",
+   "advice": "Выполните delete system services ftp и используйте SCP.",
+   "find": "^set system services ftp"
+  },
+  {
+   "id": "http",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 1,
+   "title": "Управление через веб без шифрования",
+   "advice": "Удалите web-management http и оставьте https.",
+   "find": "^set system services web-management http(?!s)"
+  },
+  {
+   "id": "ssh1",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 2,
+   "title": "SSH старой версии 1",
+   "advice": "Оставьте только protocol-version v2.",
+   "find": "^set system services ssh protocol-version v1"
+  },
+  {
+   "id": "root",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 1,
+   "title": "Разрешён вход root по SSH",
+   "advice": "Задайте root-login deny и заходите под личной учётной записью.",
+   "find": "^set system services ssh root-login allow"
+  },
+  {
+   "id": "community",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 2,
+   "title": "Стандартная строка SNMP",
+   "advice": "Строку public или private пробуют первой. Задайте свою и ограничьте адреса, а лучше перейдите на SNMPv3.",
+   "find": "^set snmp community \\\"?(public|private)\\\"?( |$)"
+  },
+  {
+   "id": "rw",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 2,
+   "title": "SNMP разрешает менять настройки",
+   "advice": "Оставьте для SNMP только чтение.",
+   "find": "^set snmp community \\S+ authorization read-write"
+  },
+  {
+   "id": "wan",
+   "kinds": [
+    "juniper"
+   ],
+   "level": 2,
+   "title": "Управление открыто со стороны интернета",
+   "advice": "Уберите управление из внешней зоны, заходите через VPN.",
+   "find": "^set security zones security-zone \\S*(untrust|wan|internet)\\S* .*host-inbound-traffic system-services (all|any-service|telnet|ssh|http|https|ftp|snmp)( |$)"
+  },
+  {
+   "id": "telnet",
+   "kinds": [
+    "fortigate"
+   ],
+   "level": 2,
+   "title": "Включён Telnet",
+   "advice": "Telnet передаёт пароль открытым текстом. Уберите telnet из allowaccess интерфейса.",
+   "find": "(^|\\| )config system interface \\| edit .*\\| set allowaccess .*\\btelnet\\b"
+  },
+  {
+   "id": "wan",
+   "kinds": [
+    "fortigate"
+   ],
+   "level": 2,
+   "title": "Управление открыто со стороны интернета",
+   "advice": "Уберите https, ssh и http из allowaccess внешнего интерфейса, заходите через VPN.",
+   "find": "(^|\\| )config system interface \\| edit \\\"?\\S*(wan|internet|ppp)\\S* \\| set allowaccess .*\\b(https?|ssh|telnet|snmp)\\b"
+  },
+  {
+   "id": "http",
+   "kinds": [
+    "fortigate"
+   ],
+   "level": 1,
+   "title": "Управление через веб без шифрования",
+   "advice": "Уберите http из allowaccess и оставьте https.",
+   "find": "(^|\\| )config system interface \\| edit .*\\| set allowaccess .*\\bhttp\\b"
+  },
+  {
+   "id": "community",
+   "kinds": [
+    "fortigate"
+   ],
+   "level": 2,
+   "title": "Стандартная строка SNMP",
+   "advice": "Строку public или private пробуют первой. Задайте свою и ограничьте адреса, а лучше перейдите на SNMPv3.",
+   "find": "(^|\\| )config system snmp community \\| .*\\| set name \\\"?(public|private)\\\"?$"
+  },
+  {
+   "id": "crypto",
+   "kinds": [
+    "fortigate"
+   ],
+   "level": 1,
+   "title": "Разрешено слабое шифрование",
+   "advice": "Выполните set strong-crypto enable в config system global.",
+   "find": "(^|\\| )config system global \\| set strong-crypto disable"
+  },
+  {
+   "id": "acl",
+   "kinds": [
+    "fortigate"
+   ],
+   "level": 1,
+   "title": "Вход администратора не ограничен по адресам",
+   "advice": "Задайте администраторам доверенные адреса (trusthost).",
+   "only": "(^|\\| )config system admin \\| edit ",
+   "unless": "(^|\\| )config system admin \\| .*\\| set trusthost\\d+ "
+  },
+  {
+   "id": "telnet",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 2,
+   "title": "Включён Telnet",
+   "advice": "Telnet передаёт пароль открытым текстом. Выполните delete service telnet.",
+   "find": "^set service telnet"
+  },
+  {
+   "id": "ssh1",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 2,
+   "title": "SSH старой версии 1",
+   "advice": "Задайте protocol-version v2.",
+   "find": "^set service ssh protocol-version '?(v1|all)"
+  },
+  {
+   "id": "community",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 2,
+   "title": "Стандартная строка SNMP",
+   "advice": "Строку public или private пробуют первой. Задайте свою и ограничьте адреса, а лучше перейдите на SNMPv3.",
+   "find": "^set service snmp community '?(public|private)'?( |$)"
+  },
+  {
+   "id": "rw",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 2,
+   "title": "SNMP разрешает менять настройки",
+   "advice": "Оставьте для SNMP только чтение.",
+   "find": "^set service snmp community \\S+ authorization '?rw"
+  },
+  {
+   "id": "upnp",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 1,
+   "title": "Включён UPnP",
+   "advice": "Программы в сети сами открывают порты в интернет. Если он не нужен, удалите службу.",
+   "find": "^set service upnp"
+  },
+  {
+   "id": "default",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 1,
+   "title": "Осталась заводская учётная запись",
+   "advice": "Имена ubnt и vyos пробуют первыми. Создайте свою учётную запись и удалите заводскую.",
+   "find": "^set system login user '?(ubnt|vyos)'? authentication"
+  },
+  {
+   "id": "plain",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 2,
+   "title": "Пароль хранится открытым текстом",
+   "advice": "Задайте пароль заново и примените настройки: останется только его хэш.",
+   "find": "plaintext-password ('[^']+'|\\\"[^\\\"]+\\\"|[^'\\\"\\s]\\S*)"
+  },
+  {
+   "id": "input",
+   "kinds": [
+    "edgeos"
+   ],
+   "level": 1,
+   "title": "Нет защиты самого роутера",
+   "advice": "На внешнем интерфейсе не задан firewall local, поэтому управление может быть видно из интернета.",
+   "only": "^set (service nat|nat source) ",
+   "unless": "^set (interfaces .* firewall local|firewall (ipv4 )?input|firewall ipv4 name|firewall interface .* local|zone-policy|firewall zone)"
+  },
+  {
+   "id": "wan",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 2,
+   "title": "Роутер открыт со стороны интернета",
+   "advice": "В зоне wan задайте input REJECT.",
+   "find": "^firewall \\| config zone\\b.*\\|(?=.*name '?wan'?( |$))(?=.*input '?ACCEPT)"
+  },
+  {
+   "id": "manage",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 2,
+   "title": "Управление открыто со стороны интернета",
+   "advice": "Удалите правило и заходите через VPN.",
+   "find": "^firewall \\| config rule\\b.*\\|(?!.*enabled '?0)(?!.*src_ip )(?!.*option dest )(?=.*src '?wan)(?=.*dest_port '?(\\d+[ ,-])*(22|23|80|443|8080|8443)(?!\\d))(?=.*target '?ACCEPT)"
+  },
+  {
+   "id": "wifiopen",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 2,
+   "title": "Wi-Fi без пароля",
+   "advice": "Включите WPA2 или WPA3. Для гостей лучше отдельная сеть с паролем.",
+   "find": "^wireless \\| config wifi-iface\\b.*\\|(?!.*disabled '?1)(?=.*mode '?ap)(?=.*encryption '?none)"
+  },
+  {
+   "id": "wifiold",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 2,
+   "title": "Устаревшая защита Wi-Fi",
+   "advice": "WEP и WPA первой версии взламываются. Задайте psk2 или sae-mixed.",
+   "find": "^wireless \\| config wifi-iface\\b.*\\|(?!.*disabled '?1)(?=.*encryption '?(wep|psk(?!2|3)))"
+  },
+  {
+   "id": "http",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 1,
+   "title": "Управление через веб без шифрования",
+   "advice": "Установите поддержку HTTPS для LuCI и включите redirect_https.",
+   "find": "^uhttpd \\| config uhttpd\\b.*\\|(?=.*listen_http )(?!.*redirect_https '?1)"
+  },
+  {
+   "id": "community",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 2,
+   "title": "Стандартная строка SNMP",
+   "advice": "Строку public или private пробуют первой. Задайте свою и ограничьте адреса, а лучше перейдите на SNMPv3.",
+   "find": "^snmpd \\| .*community '?(public|private)'?( |$)"
+  },
+  {
+   "id": "upnp",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 1,
+   "title": "Включён UPnP",
+   "advice": "Программы в сети сами открывают порты в интернет. Если он не нужен, отключите upnpd.",
+   "find": "^upnpd \\| .*option enabled '?1"
+  },
+  {
+   "id": "sshpw",
+   "kinds": [
+    "openwrt"
+   ],
+   "level": 0,
+   "title": "Вход по SSH с паролем",
+   "advice": "Надёжнее вход по ключу: добавьте ключ и выключите PasswordAuth.",
+   "find": "^dropbear \\| .*option PasswordAuth '?(on|1)"
+  }
+ ],
+ "detect": [
+  {
+   "kind": "mikrotik",
+   "find": "^(# .*by RouterOS|/ip (address|service|firewall))"
+  },
+  {
+   "kind": "juniper",
+   "find": "^set (version \\d|system (services|root-authentication) |interfaces \\S+ unit )"
+  },
+  {
+   "kind": "fortigate",
+   "find": "^config system (global|interface)"
+  },
+  {
+   "kind": "openwrt",
+   "find": "^package (network|system|firewall)$"
+  },
+  {
+   "kind": "edgeos",
+   "find": "^set (interfaces ethernet eth|system login user) ?"
+  },
+  {
+   "kind": "huawei",
+   "find": "^(sysname |user-interface |snmp-agent)"
+  },
+  {
+   "kind": "cisco",
+   "find": "^(hostname |line vty |service timestamps)"
+  }
+ ],
+ "mask": "(?<![a-z])(password|passwd|passphrase|secret|psksecret|community|psk|key|cipher|token|hash)(?![a-z]|-encryption)[ =:]+\\S.*$"
+}

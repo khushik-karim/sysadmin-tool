@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, heatmap, interference, lan, netmap, discovery
-    case internet, ping, traceroute, mtr, speedtest, lanspeed, monitor, snmp, dhcp, portscan
+    case internet, ping, traceroute, mtr, speedtest, lanspeed, monitor, snmp, dhcp, portscan, security
     case dns, whois, propagation, zone, http, certs, mail, dnsbl
     case ipcalc, wol, converters, configs, backup
 
@@ -90,6 +90,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .dhcp: "Проверка DHCP"
         case .internet: "Не работает интернет"
         case .portscan: "Сканер портов"
+        case .security: "Проверка безопасности"
         case .dns: "DNS Lookup"
         case .whois: "Whois"
         case .propagation: "Распространение DNS"
@@ -125,6 +126,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .dhcp: "server.rack"
         case .internet: "stethoscope"
         case .portscan: "door.left.hand.open"
+        case .security: "lock.shield"
         case .dns: "globe"
         case .whois: "person.text.rectangle"
         case .propagation: "globe.europe.africa"
@@ -144,7 +146,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     var section: String {
         switch self {
         case .overview, .wifi, .heatmap, .interference, .lan, .netmap, .discovery: "Сеть"
-        case .internet, .ping, .traceroute, .mtr, .portscan, .monitor, .snmp, .speedtest, .lanspeed, .dhcp: "Диагностика"
+        case .internet, .ping, .traceroute, .mtr, .portscan, .security, .monitor, .snmp, .speedtest, .lanspeed, .dhcp: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .zone, .dnsbl, .certs: "DNS и веб"
         case .ipcalc, .wol, .converters, .configs, .backup: "Утилиты"
         }
@@ -172,6 +174,7 @@ struct ContentView: View {
     @StateObject private var mtr = MTRModel()
     @StateObject private var snmp = SnmpModel()
     @StateObject private var ports = PortScanModel()
+    @StateObject private var security = SecurityModel()
     @StateObject private var dns = DNSModel()
     @StateObject private var whois = WhoisModel()
     @StateObject private var http = HTTPModel()
@@ -317,6 +320,7 @@ struct ContentView: View {
         case .mtr: MTRView(model: mtr)
         case .snmp: SnmpView(model: snmp)
         case .portscan: PortScanView(model: ports)
+        case .security: SecurityView(model: security)
         case .dns: DNSView(model: dns)
         case .whois: WhoisView(model: whois)
         case .http: HTTPView(model: http)

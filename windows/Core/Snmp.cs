@@ -144,7 +144,8 @@ public sealed class SnmpClient : IDisposable
     readonly byte[] _buf = new byte[65536];
     int _id = Random.Shared.Next(1, 0x3fffffff);
     public bool V2 { get; }
-    const int TimeoutMs = 2000, Tries = 3;
+    public int TimeoutMs { get; init; } = 2000;
+    public int Tries { get; init; } = 3;
 
     public SnmpClient(IPAddress host, int port, string community, bool v2, CancellationToken ct)
     {
