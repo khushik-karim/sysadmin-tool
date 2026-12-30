@@ -138,6 +138,14 @@
     <td align="center">Поиск по копиям конфигураций</td>
     <td align="center">Сравнение двух устройств</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/mac-knowledge.png" alt="База знаний: статья об обжиме витой пары с рисунком"></td>
+    <td><img src="docs/screenshots/mac-knowledgesearch.png" alt="База знаний: поиск порта 3389, найденная строка подсвечена"></td>
+  </tr>
+  <tr>
+    <td align="center">База знаний</td>
+    <td align="center">Поиск в базе знаний</td>
+  </tr>
 </table>
 
 Любой результат можно сохранить как отчёт в PDF или HTML, с карточками, таблицами и графиками:
@@ -220,10 +228,18 @@
   <tr>
     <td><img src="docs/screenshots/android-configsearch.png" width="260" alt="Поиск по копиям конфигураций: строки с vlan в настройках трёх устройств"></td>
     <td><img src="docs/screenshots/android-configcompare.png" width="260" alt="Сравнение настроек двух роутеров: каких строк нет у одного и у другого"></td>
+    <td><img src="docs/screenshots/android-knowledge.png" width="260" alt="База знаний: статья об обжиме витой пары с рисунком"></td>
   </tr>
   <tr>
     <td align="center">Поиск по копиям конфигураций</td>
     <td align="center">Сравнение двух устройств</td>
+    <td align="center">База знаний</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/android-knowledgesearch.png" width="260" alt="База знаний: поиск порта 3389, найденная строка подсвечена"></td>
+  </tr>
+  <tr>
+    <td align="center">Поиск в базе знаний</td>
   </tr>
 </table>
 
@@ -309,6 +325,14 @@
   <tr>
     <td align="center">Поиск по копиям конфигураций</td>
     <td align="center">Сравнение двух устройств</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/win-knowledge.png" alt="База знаний: статья об обжиме витой пары с рисунком"></td>
+    <td><img src="docs/screenshots/win-knowledgesearch.png" alt="База знаний: поиск порта 3389, найденная строка подсвечена"></td>
+  </tr>
+  <tr>
+    <td align="center">База знаний</td>
+    <td align="center">Поиск в базе знаний</td>
   </tr>
 </table>
 
