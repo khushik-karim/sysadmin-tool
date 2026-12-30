@@ -33,7 +33,7 @@ android {
     buildFeatures { compose = true }
     packaging { resources.excludes += listOf("META-INF/versions/**", "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "org/bouncycastle/**/*.properties") }
     // База производителей по MAC общая с macOS-версией (Resources/oui в корне репозитория).
-    sourceSets["main"].assets.srcDirs("../../Resources/oui", "../../Resources/security")
+    sourceSets["main"].assets.srcDirs("../../Resources/oui", "../../Resources/security", "../../Resources/knowledge")
 }
 
 dependencies {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
@@ -199,6 +200,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     IPCALC("IP калькулятор", "Подсети IPv4 / IPv6", Icons.Filled.Calculate, "Утилиты"),
     WOL("Wake-on-LAN", "Включение компьютеров по сети", Icons.Filled.PowerSettingsNew, "Утилиты"),
     CONVERTERS("Конвертеры", "Base64, хэши, JWT, время, пароли, UUID", Icons.Filled.SwapHoriz, "Утилиты"),
+    KNOWLEDGE("База знаний", "Кабели, Wi-Fi, адреса, порты и коды без интернета", Icons.AutoMirrored.Filled.MenuBook, "Утилиты"),
     CONFIGS("Копии конфигураций", "Настройки роутеров и коммутаторов по SSH", Icons.Filled.FileCopy, "Утилиты"),
     BACKUP("Резервная копия", "Узлы, имена и списки одним файлом", Icons.Filled.Backup, "Утилиты"),
 }
@@ -236,6 +238,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val dnsbl = DnsblState(app, viewModelScope)
     val propagation = PropagationState(viewModelScope)
     val converters = ConvertersState(app, viewModelScope)
+    val knowledge = local.sysadmintool.tools.KnowledgeState(app)
     val updates = local.sysadmintool.core.Updates(app)
     val backup = BackupState(app, viewModelScope, monitor, lan, certs, wol)
 
@@ -445,6 +448,7 @@ private fun ToolPane(
                 Tool.CONVERTERS -> ConvertersScreen(vm.converters)
                 Tool.BACKUP -> BackupScreen(vm.backup)
                 Tool.CONFIGS -> ConfigScreen(vm.configs)
+                Tool.KNOWLEDGE -> local.sysadmintool.tools.KnowledgeScreen(vm.knowledge)
             }
         }
     }
@@ -562,6 +566,7 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.CONVERTERS -> null
     Tool.BACKUP -> null
     Tool.CONFIGS -> { { vm.configs.report() } }
+    Tool.KNOWLEDGE -> if (vm.knowledge.open == null) null else ({ vm.knowledge.report() })
 }
 /** Кнопка «Экспорт»: PDF с графиками (через печать), HTML, текст или «поделиться». */
 @Composable

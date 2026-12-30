@@ -37,6 +37,7 @@
   <ItemGroup>
     <EmbeddedResource Include="../Resources/oui/oui.deflate" LogicalName="oui.deflate" />
     <EmbeddedResource Include="../Resources/security/security.json" LogicalName="security.json" />
+    <EmbeddedResource Include="../Resources/knowledge/knowledge.json" LogicalName="knowledge.json" />
     <AvaloniaResource Include="Assets/**" />
   </ItemGroup>
 </Project>

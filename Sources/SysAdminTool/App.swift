@@ -67,7 +67,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     case overview, wifi, heatmap, interference, lan, netmap, discovery
     case internet, ping, traceroute, mtr, speedtest, lanspeed, monitor, snmp, dhcp, portscan, security
     case dns, whois, propagation, zone, http, certs, mail, dnsbl
-    case ipcalc, wol, converters, configs, backup
+    case ipcalc, wol, converters, knowledge, configs, backup
 
     var id: String { rawValue }
 
@@ -104,6 +104,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .backup: "Резервная копия"
         case .configs: "Копии конфигураций"
         case .converters: "Конвертеры"
+        case .knowledge: "База знаний"
         }
     }
 
@@ -140,6 +141,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .backup: "externaldrive.badge.timemachine"
         case .configs: "doc.on.doc"
         case .converters: "arrow.left.arrow.right.square"
+        case .knowledge: "book"
         }
     }
 
@@ -148,7 +150,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .overview, .wifi, .heatmap, .interference, .lan, .netmap, .discovery: "Сеть"
         case .internet, .ping, .traceroute, .mtr, .portscan, .security, .monitor, .snmp, .speedtest, .lanspeed, .dhcp: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .zone, .dnsbl, .certs: "DNS и веб"
-        case .ipcalc, .wol, .converters, .configs, .backup: "Утилиты"
+        case .ipcalc, .wol, .converters, .knowledge, .configs, .backup: "Утилиты"
         }
     }
 
@@ -326,6 +328,7 @@ struct ContentView: View {
         case .http: HTTPView(model: http)
         case .mail: MailView(model: mail)
         case .ipcalc: IPCalcView(model: ipcalc)
+        case .knowledge: KnowledgeView()
         case .wol: WOLView(model: wol)
         case .backup: BackupView(model: backup, lan: lan, wol: wol)
         case .converters: ConvertersView(model: converters)

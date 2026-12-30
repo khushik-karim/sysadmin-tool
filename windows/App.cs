@@ -113,6 +113,7 @@ public static class ToolList
         new("ipcalc", "IP калькулятор", "Расчёт подсетей IPv4/IPv6: маска, диапазон, broadcast, разбиение", MaterialIconKind.Calculator, "Утилиты", () => new IpCalcTool()),
         new("wol", "Wake-on-LAN", "Удалённое включение компьютеров magic-пакетом", MaterialIconKind.Power, "Утилиты", () => new WolTool()),
         new("converters", "Конвертеры", "Base64, хэши, JWT, Unix-время, пароли и UUID — всё считается локально", MaterialIconKind.SwapHorizontal, "Утилиты", () => new ConvertersTool()),
+        new("knowledge", "База знаний", "Стандарты сети: кабели, Wi-Fi, адреса, порты и коды. Работает без интернета", MaterialIconKind.BookOpenPageVariant, "Утилиты", () => new KnowledgeTool()),
         new("configs", "Копии конфигураций", "Настройки роутеров и коммутаторов по SSH: хранит версии и показывает, что изменилось", MaterialIconKind.FileDocumentMultipleOutline, "Утилиты", () => new ConfigTool()),
         new("backup", "Резервная копия", "Перенос узлов, имён и списков на другой компьютер или телефон одним файлом", MaterialIconKind.BackupRestore, "Утилиты", () => new BackupTool()),
     ];
@@ -368,7 +369,7 @@ public sealed class MainWindow : Window
             "ping" => typeof(PingTool), "traceroute" => typeof(TraceTool), "mtr" => typeof(MtrTool), "snmp" => typeof(SnmpTool), "speedtest" => typeof(SpeedTestTool), "lanspeed" => typeof(LanSpeedTool), "dhcp" => typeof(DhcpTool), "internet" => typeof(InetTool),
             "monitor" => typeof(MonitorTool), "portscan" => typeof(PortScanTool), "security" => typeof(SecurityTool), "dns" => typeof(DnsTool), "whois" => typeof(WhoisTool),
             "propagation" => typeof(PropagationTool), "http" => typeof(HttpTool), "certs" => typeof(CertsTool), "mail" => typeof(MailTool),
-            "dnsbl" => typeof(DnsblTool), "ipcalc" => typeof(IpCalcTool), "wol" => typeof(WolTool), "backup" => typeof(BackupTool), "configs" => typeof(ConfigTool), _ => typeof(ConvertersTool),
+            "dnsbl" => typeof(DnsblTool), "ipcalc" => typeof(IpCalcTool), "wol" => typeof(WolTool), "backup" => typeof(BackupTool), "configs" => typeof(ConfigTool), "knowledge" => typeof(KnowledgeTool), _ => typeof(ConvertersTool),
         };
         return TypeCache[t.Id] = ty;
     }
