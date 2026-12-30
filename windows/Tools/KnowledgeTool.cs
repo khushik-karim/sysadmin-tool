@@ -85,6 +85,7 @@ public sealed class KnowledgeTool : ToolView
         _page.Children.Add(Ui.V(3, Ui.Text(_article.Title, 18, null, FontWeight.Bold, wrap: true, select: true), Body(_article.Summary, Ui.Secondary)));
         foreach (var b in _article.Blocks)
         {
+            if (b.Pic != null && Picture(b) is { } pic) _page.Children.Add(pic);
             if (b.H != null) _page.Children.Add(Ui.Text(b.H, 14.5, null, FontWeight.SemiBold, wrap: true));
             if (b.Text != null) _page.Children.Add(Body(b.Text));
             if (b.Note != null)
@@ -109,6 +110,16 @@ public sealed class KnowledgeTool : ToolView
         {
             if (x == _target && x.TranslatePoint(default, _page) is { } p) _scroll.Offset = new Vector(0, Math.Max(0, p.Y - _scroll.Viewport.Height / 2));
         }, DispatcherPriority.Background);
+    }
+
+    static Border? Picture(Knowledge.Block b)
+    {
+        if (Knowledge.Picture(b.Pic!, true) is not { } png) return null;
+        using var m = new MemoryStream(png);
+        var image = new Image { Source = new Avalonia.Media.Imaging.Bitmap(m), Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapInterpolationMode(image, Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality);
+        Avalonia.Automation.AutomationProperties.SetName(image, b.Alt);
+        return new Border { MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(10), ClipToBounds = true, BorderBrush = Ui.CardBorder, BorderThickness = new Thickness(1), Child = image };
     }
 
     static Grid Mark(Control icon, string text)
@@ -159,6 +170,7 @@ public sealed class KnowledgeTool : ToolView
         r.Text(_article.Summary);
         foreach (var b in _article.Blocks)
         {
+            if (b.Pic != null && Knowledge.Picture(b.Pic, false) is { } png) r.Image(png, b.Alt);
             if (b.H != null) r.Heading(b.H);
             r.Text(b.Text);
             if (b.Note != null) r.Note(RTone.Warn, b.Note);

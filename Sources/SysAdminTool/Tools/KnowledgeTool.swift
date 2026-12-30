@@ -5,6 +5,7 @@ struct KnowledgeView: View {
     @AppStorage("knowledge.last") private var last = ""
     @State private var query = ""
     @State private var width = 600.0
+    @Environment(\.colorScheme) private var scheme
     private let base = Knowledge.shared
 
     private var words: [String] { Knowledge.words(query) }
@@ -84,6 +85,7 @@ struct KnowledgeView: View {
     private func found(_ row: [String]) -> Bool { !words.isEmpty && Knowledge.has(row.joined(separator: " · "), words) }
 
     @ViewBuilder private func block(_ b: Knowledge.Block, _ i: Int) -> some View {
+        if let p = b.pic { KnowledgePicture(name: p, alt: b.alt ?? "", dark: scheme == .dark) }
         if let h = b.h { Text(h).font(.headline).padding(.top, 4) }
         if let t = b.text { Text(t).fixedSize(horizontal: false, vertical: true) }
         if let t = b.note {
@@ -128,6 +130,7 @@ struct KnowledgeView: View {
         guard let a = article else { return Report() }
         var r = Report(a.title); r.text(a.summary)
         for b in a.blocks {
+            if let p = b.pic, let png = Knowledge.picture(p, dark: false) { r.image(png, b.alt) }
             if let h = b.h { r.heading(h) }
             if let t = b.text { r.text(t) }
             if let t = b.note { r.notes([(.warn, t)]) }
@@ -136,5 +139,28 @@ struct KnowledgeView: View {
         }
         r.text("Источники: " + a.refs.joined(separator: ", "))
         return r
+    }
+}
+
+/// Рисунок к статье; файл читается один раз, а не при каждой перерисовке.
+private struct KnowledgePicture: View {
+    let name: String, alt: String, dark: Bool
+    @MainActor private static let cache = NSCache<NSString, NSImage>()
+
+    private var image: NSImage? {
+        let key = "\(name) \(dark)" as NSString
+        if let ready = Self.cache.object(forKey: key) { return ready }
+        guard let new = Knowledge.picture(name, dark: dark).flatMap(NSImage.init(data:)) else { return nil }
+        Self.cache.setObject(new, forKey: key); return new
+    }
+
+    var body: some View {
+        if let image {
+            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                .frame(maxWidth: 560)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(nsColor: .separatorColor).opacity(0.6)))
+                .accessibilityLabel(alt)
+        }
     }
 }

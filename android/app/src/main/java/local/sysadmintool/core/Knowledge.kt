@@ -6,8 +6,8 @@ import org.json.JSONObject
 
 /** База знаний по стандартам сети. Статьи общие для трёх систем: Resources/knowledge/knowledge.json. */
 class Knowledge(json: String) {
-    /** Часть статьи: заголовок, текст, важное, список или таблица. */
-    class Block(val h: String?, val text: String?, val note: String?, val list: List<String>, val head: List<String>, val rows: List<List<String>>)
+    /** Часть статьи: рисунок, заголовок, текст, важное, список или таблица. */
+    class Block(val pic: String?, val alt: String?, val h: String?, val text: String?, val note: String?, val list: List<String>, val head: List<String>, val rows: List<List<String>>)
     class Article(val id: String, val title: String, val summary: String, val tags: String, val refs: List<String>, val blocks: List<Block>)
     class Section(val title: String, val articles: List<Article>)
     /** Найденная статья и место в ней. */
@@ -18,7 +18,7 @@ class Knowledge(json: String) {
             Article(a.getString("id"), a.getString("title"), a.getString("summary"), a.getString("tags"), a.getJSONArray("refs").strings(), a.getJSONArray("blocks").objects().map { b ->
                 fun text(k: String) = if (b.has(k)) b.getString(k) else null
                 val rows = b.optJSONArray("rows")
-                Block(text("h"), text("text"), text("note"), b.optJSONArray("list")?.strings().orEmpty(), b.optJSONArray("head")?.strings().orEmpty(),
+                Block(text("pic"), text("alt"), text("h"), text("text"), text("note"), b.optJSONArray("list")?.strings().orEmpty(), b.optJSONArray("head")?.strings().orEmpty(),
                     if (rows == null) emptyList() else (0 until rows.length()).map { rows.getJSONArray(it).strings() })
             })
         })
@@ -40,6 +40,10 @@ class Knowledge(json: String) {
     companion object {
         @Volatile private var shared: Knowledge? = null
         @Synchronized fun get(ctx: Context): Knowledge = shared ?: Knowledge(ctx.assets.open("knowledge.json").bufferedReader().use { it.readText() }).also { shared = it }
+
+        /** Рисунок к статье: есть светлый и тёмный. */
+        fun picture(ctx: Context, name: String, dark: Boolean): ByteArray? =
+            runCatching { ctx.assets.open("pics/$name${if (dark) "-dark" else ""}.png").use { it.readBytes() } }.getOrNull()
 
         private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
         private fun JSONArray.strings() = (0 until length()).map { getString(it) }

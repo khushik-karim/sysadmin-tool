@@ -59,6 +59,7 @@ cp Resources/oui/oui.deflate "$APP/Contents/Resources/"
 cp Resources/security/security.json "$APP/Contents/Resources/"
 # Статьи «Базы знаний» (общие для трёх систем)
 cp Resources/knowledge/knowledge.json "$APP/Contents/Resources/"
+cp -R Resources/knowledge/pics "$APP/Contents/Resources/"
 
 echo "==> Подпись (ad-hoc)"
 # Требование по идентификатору (а не по хэшу) — чтобы разрешения macOS

@@ -11,9 +11,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
     <Product>SysAdmin Tool</Product>
-    <Version>1.19.0</Version>
-    <FileVersion>1.19.0.20</FileVersion>
-    <InformationalVersion>1.19</InformationalVersion>
+    <Version>1.20.0</Version>
+    <FileVersion>1.20.0.21</FileVersion>
+    <InformationalVersion>1.20</InformationalVersion>
     <Company>SysAdmin Tool</Company>
     <Copyright>SysAdmin Tool</Copyright>
     <!-- Без путей к исходникам на машине сборки в итоговом .exe -->
@@ -38,6 +38,7 @@
     <EmbeddedResource Include="../Resources/oui/oui.deflate" LogicalName="oui.deflate" />
     <EmbeddedResource Include="../Resources/security/security.json" LogicalName="security.json" />
     <EmbeddedResource Include="../Resources/knowledge/knowledge.json" LogicalName="knowledge.json" />
+    <EmbeddedResource Include="../Resources/knowledge/pics/*.png" LogicalName="pics/%(Filename)%(Extension)" />
     <AvaloniaResource Include="Assets/**" />
   </ItemGroup>
 </Project>

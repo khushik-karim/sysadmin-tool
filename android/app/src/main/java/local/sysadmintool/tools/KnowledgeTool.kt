@@ -1,7 +1,9 @@
 package local.sysadmintool.tools
 
 import android.app.Application
+import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -49,6 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -61,7 +67,7 @@ import local.sysadmintool.core.cell
 import local.sysadmintool.core.openUri
 import local.sysadmintool.ui.Orange
 
-class KnowledgeState(app: Application) {
+class KnowledgeState(private val app: Application) {
     val base by lazy { Knowledge.get(app) }
     var query by mutableStateOf("")
     var open by mutableStateOf<Knowledge.Article?>(null)
@@ -71,6 +77,7 @@ class KnowledgeState(app: Application) {
         return Report(a.title).apply {
             text(a.summary)
             a.blocks.forEach { b ->
+                b.pic?.let { p -> Knowledge.picture(app, p, false)?.let { image(it, b.alt) } }
                 b.h?.let { heading(it) }
                 b.text?.let { text(it) }
                 b.note?.let { notes(listOf(RTone.WARN to it)) }
@@ -143,6 +150,10 @@ private fun ArticlePage(s: KnowledgeState, a: Knowledge.Article) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(a.summary, color = muted)
                 a.blocks.forEach { b ->
+                    b.pic?.let { p ->
+                        val bmp = remember(p) { Knowledge.picture(ctx, p, true)?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
+                        if (bmp != null) Image(bmp, b.alt, Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.FillWidth, filterQuality = FilterQuality.High)
+                    }
                     b.h?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
                     b.text?.let { Text(it) }
                     b.note?.let {

@@ -2,8 +2,8 @@ import Foundation
 
 /// База знаний по стандартам сети. Статьи общие для трёх систем: Resources/knowledge/knowledge.json.
 struct Knowledge: Decodable {
-    /// Часть статьи: заголовок, текст, важное, список или таблица.
-    struct Block: Decodable { var h: String?, text: String?, note: String?, list: [String]?, head: [String]?, rows: [[String]]? }
+    /// Часть статьи: рисунок, заголовок, текст, важное, список или таблица.
+    struct Block: Decodable { var pic: String?, alt: String?, h: String?, text: String?, note: String?, list: [String]?, head: [String]?, rows: [[String]]? }
     struct Article: Decodable, Identifiable { var id: String, title: String, summary: String, tags: String, refs: [String], blocks: [Block] }
     struct Section: Decodable, Identifiable { var title: String, articles: [Article]; var id: String { title } }
     /// Найденная статья и место в ней.
@@ -12,6 +12,11 @@ struct Knowledge: Decodable {
 
     static let shared: Knowledge? = Bundle.main.url(forResource: "knowledge", withExtension: "json")
         .flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(Knowledge.self, from: $0) }
+
+    /// Рисунок к статье: есть светлый и тёмный.
+    static func picture(_ name: String, dark: Bool) -> Data? {
+        Bundle.main.resourceURL.flatMap { try? Data(contentsOf: $0.appendingPathComponent("pics/\(name)\(dark ? "-dark" : "").png")) }
+    }
 
     var articles: [Article] { sections.flatMap(\.articles) }
 

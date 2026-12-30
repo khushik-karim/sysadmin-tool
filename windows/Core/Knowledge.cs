@@ -5,8 +5,8 @@ namespace SysAdminTool.Core;
 /// <summary>База знаний по стандартам сети. Статьи общие для трёх систем: Resources/knowledge/knowledge.json.</summary>
 public sealed class Knowledge
 {
-    /// <summary>Часть статьи: заголовок, текст, важное, список или таблица.</summary>
-    public sealed record Block(string? H, string? Text, string? Note, string[]? List, string[]? Head, string[][]? Rows);
+    /// <summary>Часть статьи: рисунок, заголовок, текст, важное, список или таблица.</summary>
+    public sealed record Block(string? Pic, string? Alt, string? H, string? Text, string? Note, string[]? List, string[]? Head, string[][]? Rows);
     public sealed record Article(string Id, string Title, string Summary, string Tags, string[] Refs, Block[] Blocks);
     public sealed record Section(string Title, Article[] Articles);
     /// <summary>Найденная статья и место в ней.</summary>
@@ -20,6 +20,14 @@ public sealed class Knowledge
     {
         using var s = typeof(Knowledge).Assembly.GetManifestResourceStream("knowledge.json")!;
         return JsonSerializer.Deserialize<Knowledge>(s, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+    }
+
+    /// <summary>Рисунок к статье: есть светлый и тёмный.</summary>
+    public static byte[]? Picture(string name, bool dark)
+    {
+        using var s = typeof(Knowledge).Assembly.GetManifestResourceStream($"pics/{name}{(dark ? "-dark" : "")}.png");
+        if (s == null) return null;
+        using var m = new MemoryStream(); s.CopyTo(m); return m.ToArray();
     }
 
     public IEnumerable<Article> Articles => Sections.SelectMany(s => s.Articles);

@@ -661,7 +661,34 @@ T("IEEE|О чём","""802.1Q|VLAN, RSTP и MSTP
 802.15.1|Bluetooth, ранние версии"""),
 P("Тексты RFC бесплатны: rfc-editor.org. Стандарты IEEE 802 доступны бесплатно после регистрации через полгода после выхода (программа IEEE GET)."))
 
-A=[a for s in S for a in s['articles']]; assert len({a['id'] for a in A})==len(A)
+# Рисунки: статья -> описание для чтения с экрана. Сами рисунки делает scripts/make-knowledge-pics.swift.
+PICS = {
+ "rj45": "Порядок цветов жил в разъёме по схемам T568B и T568A",
+ "fiber": "Многомодовое и одномодовое волокно: толщина сердцевины и ход лучей",
+ "poe": "Питание камеры от коммутатора и контакты режимов A и B",
+ "frame": "Поля кадра Ethernet без метки VLAN и с меткой",
+ "mac": "Части MAC-адреса и два младших бита первого байта",
+ "wifi24": "Наложение каналов 2,4 ГГц: 1, 6 и 11 не пересекаются",
+ "wifi5": "Каналы 5 ГГц и их группы по 40, 80 и 160 МГц, отмечены каналы DFS",
+ "wifi-signal": "Оценка уровня сигнала по шкале dBm",
+ "roaming": "Две точки доступа с перекрытием на уровне −67 dBm",
+ "osi": "Семь уровней OSI и четыре уровня TCP/IP",
+ "masks": "Деление подсети /24 на /25, /26 и /27",
+ "ipv6": "Части адреса IPv6: организация, подсеть и устройство",
+ "vlan": "Два коммутатора, trunk между ними и компьютеры в VLAN 10 и 20",
+ "stp": "Три коммутатора в кольце, один порт закрыт",
+ "lacp": "Два кабеля между коммутаторами работают как одна линия",
+ "ospf": "Области OSPF 1 и 2, подключённые к области 0 через ABR",
+ "bgp": "Сеть с двумя провайдерами: eBGP наружу и iBGP внутри",
+ "vrrp": "Два роутера с общим адресом шлюза",
+ "tcp": "Открытие и закрытие соединения TCP",
+ "dhcp-options": "Четыре сообщения DHCP между клиентом и сервером",
+ "vpn": "Туннель VPN и пакет внутри него",
+}
+A=[a for s in S for a in s['articles']]
+for a in A:
+    if a["id"] in PICS: a["blocks"].insert(1 if "text" in a["blocks"][0] else 0, {"pic": a["id"], "alt": PICS.pop(a["id"])})
+assert not PICS; assert len({a['id'] for a in A})==len(A)
 d=lambda x:json.dumps(x,ensure_ascii=False)
 o='{"sections": [\n'+',\n'.join('{"title": '+d(s['title'])+', "articles": [\n'+',\n'.join('  {'+', '.join(f'{d(k)}: {d(a[k])}' for k in('id','title','summary'))+',\n   '+', '.join(f'{d(k)}: {d(a[k])}' for k in('tags','refs'))+',\n   "blocks": [\n'+',\n'.join('    '+(d(b) if 'rows' not in b else '{"head": '+d(b['head'])+', "rows": [\n'+',\n'.join('      '+d(r) for r in b['rows'])+']}') for b in a['blocks'])+'\n   ]}' for a in s['articles'])+'\n]}' for s in S)+'\n]}\n'
 json.loads(o); open(OUT,'w',encoding='utf-8').write(o)
