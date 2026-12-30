@@ -12,6 +12,24 @@ enum ARPTable {
         let iface: String
     }
 
+    #if os(iOS)
+    // iPhone не отдаёт MAC-адреса, а его ARP-таблица может содержать лишнее. Поэтому устройство считается найденным, только если ответило само.
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var alive: [String: Date] = [:]
+
+    static func read() -> [Entry] {
+        let iface = NetInfo.interfaces().first { $0.name == "en0" }?.name ?? "en0"
+        return lock.withLock { alive.filter { Date().timeIntervalSince($0.value) < 600 }.keys }.map { Entry(ip: $0, mac: "", iface: iface) }
+    }
+
+    static func poke(_ ips: [String], port: UInt16 = 9) {
+        let known = lock.withLock { alive }
+        var found = NativeTools.echo(ips)
+        // На ping отвечают не все: остальным стучимся в частые порты.
+        found.formUnion(NativeTools.knock(ips.filter { !found.contains($0) && Date().timeIntervalSince(known[$0] ?? .distantPast) > 30 }))
+        lock.withLock { for ip in found { alive[ip] = Date() } }
+    }
+    #else
     static func read() -> [Entry] {
         var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
         var len = 0
@@ -82,4 +100,5 @@ enum ARPTable {
             }
         }
     }
+    #endif
 }

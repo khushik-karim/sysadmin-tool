@@ -397,7 +397,7 @@ struct MTRView: View {
 
     var body: some View {
         ToolPage(tool: .mtr, subtitle: "Traceroute и ping вместе: потери и задержка на каждом участке маршрута", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 220)
@@ -414,7 +414,7 @@ struct MTRView: View {
                 RunButton(isRunning: model.running, start: model.start, stop: model.stop)
             }
 
-            HStack {
+            Bar {
                 if let s = model.status { Text(s).foregroundStyle(.secondary) }
                 if model.completedRounds > 0 {
                     Text("· раундов: \(model.completedRounds)").foregroundStyle(.secondary)

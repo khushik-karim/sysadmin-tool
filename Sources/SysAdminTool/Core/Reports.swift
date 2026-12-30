@@ -211,6 +211,7 @@ extension OverviewModel {
 
 func signalTone(_ rssi: Int) -> RTone { rssi >= -60 ? .good : rssi >= -70 ? .warn : .bad }
 
+#if os(macOS)
 extension WiFiModel {
     var report: Report {
         guard current.connected || !networks.isEmpty else { return Report() }
@@ -249,6 +250,7 @@ extension WiFiModel {
         return r
     }
 }
+#endif
 
 extension IPCalcModel {
     var report: Report {

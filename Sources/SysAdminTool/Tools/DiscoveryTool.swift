@@ -305,22 +305,23 @@ struct DiscoveryView: View {
     var body: some View {
         ToolPage(tool: .discovery, subtitle: "Принтеры, AirPlay, Chromecast, NAS, умный дом и другие сервисы: Bonjour (mDNS) и UPnP (SSDP)",
                  report: { model.report }) {
-            HStack {
+            Bar {
                 RunButton(isRunning: model.running, startTitle: "Найти сервисы", start: model.start, stop: model.stop)
                 if model.running { ProgressView().controlSize(.small) }
                 TextField("Фильтр", text: $model.filter)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
                 Spacer()
-                Text("Правый клик — действия").font(.caption).foregroundStyle(.secondary)
+                Text(Platform.menuHint).font(.caption).foregroundStyle(.secondary)
             }
             if let s = model.status { Text(s).foregroundStyle(.secondary) }
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 StatCard(title: "Сервисов", value: "\(model.services.count)", icon: "square.stack.3d.up")
                 StatCard(title: "Устройств", value: "\(model.deviceCount)", icon: "desktopcomputer")
                 StatCard(title: "Bonjour", value: "\(model.services.filter { $0.source == .bonjour }.count)", icon: "bonjour")
                 StatCard(title: "UPnP", value: "\(model.services.filter { $0.source == .ssdp }.count)", icon: "tv")
             }
+            if Platform.isPhone { Text("На iPhone поиск UPnP может ничего не найти: Apple не даёт программам рассылать запросы всей сети. Bonjour работает.").font(.caption).foregroundStyle(.secondary) }
             Table(model.visible, sortOrder: $model.sortOrder) {
                 TableColumn("Имя", value: \.name) { s in
                     Text(s.name).lineLimit(1).help(s.name).textSelection(.enabled)

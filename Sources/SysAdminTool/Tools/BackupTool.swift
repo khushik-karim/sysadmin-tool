@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
 @MainActor
@@ -65,25 +64,20 @@ final class BackupModel: ObservableObject {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "SysAdmin Tool \(f.string(from: Date())).json"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try collect(lan: lan, wol: wol).write(source: "macOS \(ReportExporter.version)").write(to: url, options: .atomic)
-            saved = .init(text: "Сохранено: \(url.lastPathComponent)", ok: true)
-        } catch { saved = .init(text: "Не удалось сохранить файл: \(error.localizedDescription)", ok: false) }
+        Platform.saveFile("SysAdmin Tool \(f.string(from: Date())).json", .json, write: {
+            try collect(lan: lan, wol: wol).write(source: "\(Platform.system) \(ReportExporter.version)").write(to: $0, options: .atomic)
+        }) {
+            switch $0 {
+            case .success(let name): self.saved = .init(text: "Сохранено: \(name)", ok: true)
+            case .failure(let e): self.saved = .init(text: "Не удалось сохранить файл: \(e.localizedDescription)", ok: false)
+            }
+        }
     }
 
     // MARK: Восстановление
 
     func open() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        panel.allowsOtherFileTypes = true
-        panel.message = "Файл резервной копии SysAdmin Tool"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        load(url)
+        Platform.openFile([.json], message: "Файл резервной копии SysAdmin Tool") { self.load($0) }
     }
 
     func load(_ url: URL) {
@@ -147,7 +141,7 @@ struct BackupView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     saveCard
                     restoreCard
-                    Text("Файл подходит для macOS, Windows и Android. Токен Telegram в него не попадает: на новом устройстве введите его заново. Журнал падений и история проверок тоже остаются здесь. В файле есть адреса, имена и MAC-адреса вашей сети, храните его как рабочий документ.")
+                    Text("Файл подходит для macOS, Windows, Android и iPhone. Токен Telegram в него не попадает: на новом устройстве введите его заново. Журнал падений и история проверок тоже остаются здесь. В файле есть адреса, имена и MAC-адреса вашей сети, храните его как рабочий документ.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -206,7 +200,7 @@ struct BackupView: View {
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).frame(width: 190, alignment: .leading)
+            Text(title).frame(width: Platform.isPhone ? 160 : 190, alignment: .leading)
             Text(value).foregroundStyle(.secondary)
         }
     }

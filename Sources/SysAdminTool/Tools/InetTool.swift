@@ -41,7 +41,7 @@ struct InetView: View {
 
     var body: some View {
         ToolPage(tool: .internet, subtitle: "Одна кнопка: где обрыв и что делать", report: { model.report }) {
-            HStack {
+            Bar {
                 RunButton(isRunning: model.running, startTitle: "Найти причину", start: model.start, stop: model.stop)
                 if model.running { Text("Проверяю, до 10 секунд…").foregroundStyle(.secondary) }
             }

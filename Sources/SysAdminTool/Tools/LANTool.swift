@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 struct LANHost: Identifiable, Hashable {
     var id: String { ip }
@@ -82,7 +81,7 @@ final class LANModel: ObservableObject {
         }
         // Пустая таблица при наличии шлюза = macOS скрывает LAN (нет разрешения «Локальная сеть»).
         let gateway = await NetInfo.defaultRoute().gateway
-        needsPermission = entries.isEmpty && gateway != nil
+        needsPermission = entries.isEmpty && gateway != nil && (!Platform.isPhone || sweeping)
 
         // Proxy ARP: некоторые роутеры отвечают своим MAC за любой адрес подсети.
         // Если один MAC отвечает за много адресов — это не устройства, скрываем их.
@@ -102,18 +101,18 @@ final class LANModel: ObservableObject {
                 h.isNew = old.isNew
             }
             if e.ip == gateway, h.hostname.isEmpty { h.hostname = "шлюз" }
-            if ownIPs.contains(e.ip) { h.hostname = "этот Mac"; h.alive = true }
+            if ownIPs.contains(e.ip) { h.hostname = Platform.thisDevice; h.alive = true }
             found[e.ip] = h
         }
         // Сам Mac в ARP-таблице обычно не виден — добавляем отдельно.
         for iface in NetInfo.interfaces() where !iface.isLoopback {
             for a in iface.ipv4 where found[a.address] == nil && entries.contains(where: { $0.iface == iface.name }) {
                 found[a.address] = LANHost(ip: a.address, mac: iface.mac ?? "—", iface: iface.name,
-                                           hostname: "этот Mac", alive: true)
+                                           hostname: Platform.thisDevice, alive: true)
             }
         }
         hosts = Array(found.values).sorted(using: sortOrder)
-        status = "Устройств в ARP-таблице: \(hosts.count)" + proxyNote
+        status = (Platform.isPhone ? "Ответили: " : "Устройств в ARP-таблице: ") + "\(hosts.count)" + proxyNote
         await resolveNames()
         remember()
     }
@@ -121,7 +120,7 @@ final class LANModel: ObservableObject {
     static func withoutProxy(_ entries: [ARPTable.Entry], gateway: String?) -> (list: [ARPTable.Entry], hidden: Int) {
         var perMAC: [String: Int] = [:]
         for e in entries { perMAC[e.mac, default: 0] += 1 }
-        let list = entries.filter { (perMAC[$0.mac] ?? 0) <= 3 || $0.ip == gateway }
+        let list = entries.filter { $0.mac.isEmpty || (perMAC[$0.mac] ?? 0) <= 3 || $0.ip == gateway }
         return (list, entries.count - list.count)
     }
 
@@ -283,8 +282,13 @@ final class LANModel: ObservableObject {
     }
 
     static func openLocalNetworkSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
-            NSWorkspace.shared.open(url)
+        #if os(macOS)
+        let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"
+        #else
+        let page = UIApplication.openSettingsURLString
+        #endif
+        if let url = URL(string: page) {
+            Platform.open(url)
         }
     }
 
@@ -354,7 +358,7 @@ final class LANModel: ObservableObject {
             let inRange = Set(targets)
             await self.readARP()
             var alive = 0
-            for i in self.hosts.indices where inRange.contains(self.hosts[i].ip) || self.hosts[i].hostname == "этот Mac" {
+            for i in self.hosts.indices where inRange.contains(self.hosts[i].ip) || self.hosts[i].hostname == Platform.thisDevice {
                 self.hosts[i].alive = true
                 alive += 1
             }
@@ -379,14 +383,15 @@ struct LANView: View {
     @ObservedObject private var watch = LanWatch.shared
 
     var body: some View {
-        ToolPage(tool: .lan, subtitle: "Поиск устройств в локальной сети (ARP-sweep + ARP-таблица)", report: { model.report }) {
-            HStack(spacing: 10) {
+        ToolPage(tool: .lan, subtitle: Platform.isPhone ? "Поиск устройств в локальной сети. iPhone не показывает программам MAC-адреса, поэтому производителя и новые устройства узнать нельзя" : "Поиск устройств в локальной сети (ARP-sweep + ARP-таблица)", report: { model.report }) {
+            Bar(spacing: 10) {
                 Text("Подсеть:")
                 TextField("192.168.1.0/24", text: $model.subnet)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                     .frame(width: 180)
                 RunButton(isRunning: model.sweeping, startTitle: "Сканировать сеть", start: model.sweep, stop: model.stop)
+                #if os(macOS)
                 Button {
                     Task { await model.readARP() }
                 } label: {
@@ -399,8 +404,9 @@ struct LANView: View {
                 } label: {
                     Label("История (\(model.history.count))", systemImage: "clock.arrow.circlepath")
                 }
+                #endif
             }
-            HStack {
+            Bar {
                 if let s = model.status { Text(s).foregroundStyle(.secondary) }
                 if model.newCount > 0 {
                     Text("новых: \(model.newCount)")
@@ -410,9 +416,10 @@ struct LANView: View {
                         .foregroundStyle(.orange)
                 }
                 Spacer()
-                Text("Двойной щелчок — имя и заметка, правый клик — действия").font(.caption).foregroundStyle(.secondary)
+                Text(Platform.isPhone ? Platform.menuHint : "Двойной щелчок — имя и заметка, правый клик — действия").font(.caption).foregroundStyle(.secondary)
             }
-            HStack(spacing: 10) {
+            #if os(macOS)
+            Bar(spacing: 10) {
                 Picker("Сообщать о новых устройствах", selection: Binding(get: { watch.every }, set: { v in
                     watch.change(v)
                     if v > 0 { Task { _ = await Notifier.requestPermission() } }
@@ -424,10 +431,11 @@ struct LANView: View {
                 if watch.elsewhere { Button("Следить за этой сетью") { watch.follow() } }
                 Spacer(minLength: 0)
             }
+            #endif
             if model.needsPermission {
                 HStack {
                     Image(systemName: "lock.shield").foregroundStyle(.orange)
-                    Text("macOS скрывает устройства локальной сети: разрешите приложению доступ к локальной сети.")
+                    Text("\(Platform.system) скрывает устройства локальной сети: разрешите приложению доступ к локальной сети.")
                     Spacer()
                     Button("Настройки…") { LANModel.openLocalNetworkSettings() }
                     Button("Повторить") { Task { await model.readARP() } }
@@ -498,7 +506,7 @@ struct LANView: View {
         }
         .task {
             await model.detectSubnet()
-            if model.hosts.isEmpty { await model.readARP() }
+            if model.hosts.isEmpty, !Platform.isPhone { await model.readARP() }
         }
     }
 }
@@ -555,6 +563,8 @@ struct LANHistorySheet: View {
                     Button("Имя, заметка и тип…") { editing = model.history[d.mac] }
                     Divider()
                     DeviceMenu(ip: d.ip, mac: d.mac, name: d.display)
+                    Divider()
+                    Button("Забыть устройство") { model.forget(d.mac) }
                 }
             } primaryAction: { ids in
                 if let mac = ids.first { editing = model.history[mac] }
@@ -567,7 +577,7 @@ struct LANHistorySheet: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 860, minHeight: 480)
+        .sheetSize(minWidth: 860, minHeight: 480)
         .sheet(item: $editing) { d in DeviceInfoSheet(model: model, device: d) }
         .confirmationDialog("Очистить историю устройств?", isPresented: $confirmClear) {
             Button("Очистить", role: .destructive) { model.clearHistory() }
@@ -632,7 +642,7 @@ struct DeviceInfoSheet: View {
                         .lineLimit(3...6)
                 }
             }
-            Text("Имя, тип и заметка видны в сканере LAN, на карте сети и в отчётах. Хранятся только на этом компьютере.")
+            Text("Имя, тип и заметка видны в сканере LAN, на карте сети и в отчётах. Хранятся только на этом устройстве.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -645,7 +655,7 @@ struct DeviceInfoSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 520)
+        .sheetSize(width: 520)
         .onAppear {
             label = device.label ?? ""
             note = device.note ?? ""

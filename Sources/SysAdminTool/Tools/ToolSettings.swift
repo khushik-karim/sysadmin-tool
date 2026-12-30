@@ -37,7 +37,7 @@ struct ToolSettingsSheet: View {
             Text("Отметьте инструменты, которые нужны в боковом меню. Скрытые не выключаются: мониторинг и проверка сертификатов продолжают работать.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 28) {
+            Columns(alignment: .top, spacing: 28) {
                 ForEach([[0, 2], [1, 3]], id: \.self) { column in
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(column, id: \.self) { section(Tool.sections[$0]) }
@@ -46,7 +46,7 @@ struct ToolSettingsSheet: View {
                 }
             }
             Divider()
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 Text("Версия \(Updates.version)")
                 Toggle("Раз в сутки проверять обновления", isOn: $updates.auto).fixedSize()
                 Spacer()
@@ -63,7 +63,7 @@ struct ToolSettingsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 620)
+        .sheetSize(width: 620)
     }
 
     private func section(_ name: String) -> some View {

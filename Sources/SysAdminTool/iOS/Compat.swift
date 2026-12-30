@@ -1,0 +1,257 @@
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+// Код инструментов общий с macOS. Здесь — версии тех же элементов для узкого экрана: имена совпадают с SwiftUI и заменяют их внутри программы.
+
+typealias NSColor = UIColor
+typealias NSImage = UIImage
+
+extension UIColor {
+    static var textBackgroundColor: UIColor { .secondarySystemGroupedBackground }
+    static var controlBackgroundColor: UIColor { .secondarySystemGroupedBackground }
+    static var windowBackgroundColor: UIColor { .systemGroupedBackground }
+    static var separatorColor: UIColor { .separator }
+}
+
+extension Color { init(nsColor: UIColor) { self.init(uiColor: nsColor) } }
+extension Image { init(nsImage: UIImage) { self.init(uiImage: nsImage) } }
+extension ToggleStyle where Self == DefaultToggleStyle { static var checkbox: DefaultToggleStyle { .init() } }
+extension PrimitiveButtonStyle where Self == BorderlessButtonStyle { static var link: BorderlessButtonStyle { .init() } }
+
+// MARK: - Строка с полями и кнопками
+
+/// Строка, которая переносит элементы, когда они не помещаются. Растягивающиеся (поля ввода, карточки) делят остаток ширины.
+struct Bar: Layout {
+    var spacing: CGFloat = 10
+    init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil) { self.spacing = spacing ?? 10 }
+
+    private struct Item { var i: Int, width: CGFloat, flexible: Bool }
+
+    private func rows(_ v: Subviews, _ width: CGFloat) -> [[Item]] {
+        var out: [[Item]] = [], row: [Item] = [], used: CGFloat = 0
+        func close() {
+            guard !row.isEmpty else { return }
+            let n = row.filter(\.flexible).count
+            if n > 0 { let extra = max(0, width - used) / CGFloat(n); for k in row.indices where row[k].flexible { row[k].width += extra } }
+            out.append(row); row = []; used = 0
+        }
+        for i in v.indices {
+            let ideal = v[i].sizeThatFits(.unspecified).width, most = v[i].sizeThatFits(.init(width: 10_000, height: nil)).width, least = v[i].sizeThatFits(.zero).width
+            let grows = most > ideal + 40
+            if grows, least < 12, ideal < 12 { continue }   // Spacer: при переносе он не нужен
+            let w = min(width, grows ? max(ideal, least, 104) : ideal)
+            if !row.isEmpty, used + spacing + w > width + 0.5 { close() }
+            used += (row.isEmpty ? 0 : spacing) + w
+            row.append(Item(i: i, width: w, flexible: grows))
+        }
+        close()
+        return out
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = min(proposal.width ?? 340, 5000)
+        let r = rows(subviews, width).map { $0.map { subviews[$0.i].sizeThatFits(.init(width: $0.width, height: nil)).height }.max() ?? 0 }
+        return CGSize(width: width, height: r.reduce(0, +) + spacing * CGFloat(max(0, r.count - 1)))
+    }
+
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = b.minY
+        for row in rows(subviews, b.width) {
+            let h = row.map { subviews[$0.i].sizeThatFits(.init(width: $0.width, height: nil)).height }.max() ?? 0
+            var x = b.minX
+            for e in row {
+                subviews[e.i].place(at: CGPoint(x: x, y: y + h / 2), anchor: .leading, proposal: .init(width: e.width, height: h))
+                x += e.width + spacing
+            }
+            y += h + spacing
+        }
+    }
+}
+
+// MARK: - Окна и выбор
+
+struct Columns<Content: View>: View {
+    @ViewBuilder var content: Content
+    init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) { self.content = content() }
+    var body: some View { VStack(alignment: .leading, spacing: 12) { content } }
+}
+
+struct StatGrid<Content: View>: View {
+    @ViewBuilder var content: Content
+    init(_ count: Int, @ViewBuilder content: () -> Content) { self.content = content() }
+    var body: some View { Bar(spacing: 10) { content } }
+}
+
+/// Системная форма прокручивается сама и внутри прокрутки не видна.
+struct Form<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { VStack(alignment: .leading, spacing: 12) { content } }
+}
+
+struct FormField: View {
+    let title: String, text: Binding<String>
+    var prompt = "", secure = false
+    init(_ title: String, text: Binding<String>, prompt: String = "", secure: Bool = false) { self.title = title; self.text = text; self.prompt = prompt; self.secure = secure }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Group { if secure { SecureField(prompt, text: text) } else { TextField(prompt, text: text) } }.textFieldStyle(.roundedBorder)
+        }
+    }
+}
+
+struct FormNumber: View {
+    let title: String, value: Binding<Int>
+    init(_ title: String, value: Binding<Int>) { self.title = title; self.value = value }
+    var body: some View {
+        HStack { Text(title); Spacer(); TextField("0", value: value, format: .number.grouping(.never)).textFieldStyle(.roundedBorder).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 90) }
+    }
+}
+
+extension View {
+    func wideScroll() -> some View { ScrollView(.horizontal, showsIndicators: false) { self } }
+
+    /// Размер окна на Mac; на телефоне окно занимает экран и прокручивается.
+    func sheetSize(width: CGFloat? = nil, minWidth: CGFloat? = nil, minHeight: CGFloat? = nil) -> some View {
+        ScrollView { self.frame(maxWidth: .infinity, alignment: .leading) }.textInputAutocapitalization(.never).autocorrectionDisabled().presentationDragIndicator(.visible)
+    }
+}
+
+/// На iPhone подпись выбора вне формы не показывается, поэтому выводим её сами.
+struct Picker<Value: Hashable, Content: View>: View {
+    let title: String
+    let selection: Binding<Value>
+    let content: Content
+
+    init(_ title: String, selection: Binding<Value>, @ViewBuilder content: () -> Content) {
+        self.title = title; self.selection = selection; self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if title.isEmpty { SwiftUI.Picker(title, selection: selection) { content }.labelsHidden() } else {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                SwiftUI.Picker(title, selection: selection) { content }.labelsHidden().padding(.leading, -12)
+            }
+        }
+        .frame(maxWidth: title.isEmpty ? nil : .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Таблица
+
+struct TableColumn<Row> {
+    let title: String
+    let cell: (Row) -> AnyView
+    var sort: KeyPathComparator<Row>?
+    /// Пустое значение: подпись без значения на карточке не нужна.
+    var blank: (Row) -> Bool = { _ in false }
+
+    init<V: View>(_ title: String, @ViewBuilder content: @escaping (Row) -> V) { self.title = title; cell = { AnyView(content($0)) } }
+    init<V: View, K: Comparable>(_ title: String, value: KeyPath<Row, K>, @ViewBuilder content: @escaping (Row) -> V) {
+        self.title = title; cell = { AnyView(content($0)) }; sort = KeyPathComparator(value); blank = { ($0[keyPath: value] as? String)?.isEmpty == true }
+    }
+    init(_ title: String, value: KeyPath<Row, String>) { self.title = title; cell = { AnyView(Text($0[keyPath: value])) }; sort = KeyPathComparator(value); blank = { $0[keyPath: value].isEmpty } }
+
+    func width(_ w: CGFloat? = nil) -> Self { self }
+    func width(min: CGFloat? = nil, ideal: CGFloat? = nil, max: CGFloat? = nil) -> Self { self }
+}
+
+@resultBuilder enum TableColumnsBuilder<Row> {
+    static func buildExpression(_ c: TableColumn<Row>) -> TableColumn<Row> { c }
+    static func buildBlock(_ c: TableColumn<Row>...) -> [TableColumn<Row>] { c }
+}
+
+@MainActor private final class TableContext<Row: Identifiable> {
+    var columns: [TableColumn<Row>] = []
+    var selection: Binding<Row.ID?>?
+    var menu: ((Set<Row.ID>) -> AnyView)?
+    var action: ((Set<Row.ID>) -> Void)?
+}
+
+private struct TableContextKey: EnvironmentKey { nonisolated(unsafe) static let defaultValue: AnyObject? = nil }
+extension EnvironmentValues { fileprivate var tableContext: AnyObject? { get { self[TableContextKey.self] } set { self[TableContextKey.self] = newValue } } }
+
+/// Таблица списком карточек: в узком окне системная показывает только первый столбец.
+struct Table<Row: Identifiable>: View {
+    private let context = TableContext<Row>()
+    private let rows: AnyView
+    private let isEmpty: Bool
+    private var order: Binding<[KeyPathComparator<Row>]>?
+
+    init(_ data: [Row], selection: Binding<Row.ID?>? = nil, sortOrder: Binding<[KeyPathComparator<Row>]>? = nil, @TableColumnsBuilder<Row> columns: () -> [TableColumn<Row>]) {
+        rows = AnyView(ForEach(data) { TableRow($0) }); isEmpty = data.isEmpty; order = sortOrder
+        context.columns = columns(); context.selection = selection
+    }
+
+    init<R: View>(of: Row.Type, @TableColumnsBuilder<Row> columns: () -> [TableColumn<Row>], @ViewBuilder rows: () -> R) {
+        self.rows = AnyView(rows()); isEmpty = false; context.columns = columns()
+    }
+
+    func contextMenu<M: View>(forSelectionType: Row.ID.Type, @ViewBuilder menu: @escaping (Set<Row.ID>) -> M, primaryAction: ((Set<Row.ID>) -> Void)? = nil) -> Self {
+        context.menu = { AnyView(menu($0)) }; context.action = primaryAction; return self
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let order, !isEmpty {
+                Menu {
+                    ForEach(Array(context.columns.enumerated()), id: \.offset) { _, c in
+                        if let s = c.sort {
+                            let now = order.wrappedValue.first, same = now?.keyPath == s.keyPath
+                            Button { var n = s; if same, now?.order == .forward { n.order = .reverse }; order.wrappedValue = [n] } label: {
+                                if same { Label(c.title, systemImage: now?.order == .forward ? "chevron.up" : "chevron.down") } else { Text(c.title) }
+                            }
+                        }
+                    }
+                } label: { Label("Порядок", systemImage: "arrow.up.arrow.down").font(.callout) }
+            }
+            LazyVStack(alignment: .leading, spacing: 8) { rows }
+            if isEmpty { Color.clear.frame(height: 40) }
+        }
+        .environment(\.tableContext, context)
+    }
+}
+
+struct TableRow<Row: Identifiable>: View {
+    let row: Row
+    @Environment(\.tableContext) private var stored
+    init(_ row: Row) { self.row = row }
+
+    var body: some View { if let c = stored as? TableContext<Row> { card(c) } }
+
+    @ViewBuilder private func card(_ c: TableContext<Row>) -> some View {
+        let main = c.columns.firstIndex { !$0.title.isEmpty && $0.title != "#" } ?? 0
+        let before = Array(c.columns[..<main]), after = c.columns[(main + 1)...].filter { !$0.blank(row) && !($0.title.isEmpty && c.menu != nil) }   // кнопки строки есть в меню «…»
+        let picked = c.selection?.wrappedValue == row.id
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(before.indices, id: \.self) { before[$0].cell(row) }
+                c.columns[main].cell(row).fontWeight(.medium)
+                Spacer(minLength: 0)
+                if let m = c.menu {
+                    Menu { m([row.id]) } label: { Image(systemName: "ellipsis.circle").font(.title3).frame(width: 34, height: 30, alignment: .trailing).contentShape(Rectangle()) }
+                        .accessibilityLabel("Действия")
+                }
+            }
+            if !after.isEmpty {
+                Bar(spacing: 14) {
+                    ForEach(after.indices, id: \.self) { i in
+                        VStack(alignment: .leading, spacing: 1) {
+                            if !after[i].title.isEmpty { Text(after[i].title).font(.caption2).foregroundStyle(.secondary) }
+                            after[i].cell(row).font(.callout)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(picked ? Color.accentColor : .clear, lineWidth: 2))
+        .contentShape(Rectangle())
+        .onTapGesture { if let s = c.selection { s.wrappedValue = row.id } else { c.action?([row.id]) } }
+    }
+}
+#endif

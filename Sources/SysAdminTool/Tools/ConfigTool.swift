@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -28,7 +29,7 @@ struct ConfigView: View {
 
     var body: some View {
         ToolPage(tool: .configs, subtitle: "Настройки роутеров и коммутаторов по SSH: хранит версии и показывает, что изменилось", report: { report }) {
-            HStack {
+            Bar {
                 Button { editing = .init() } label: { Label("Добавить", systemImage: "plus") }
                 Button { Task { await w.checkAll() } } label: { Label("Снять все сейчас", systemImage: "arrow.down.doc") }
                     .buttonStyle(.borderedProminent).disabled(w.devices.isEmpty || !w.busy.isEmpty)
@@ -220,7 +221,7 @@ struct ConfigView: View {
         return "Добавлено: \(c.add), убрано: \(c.del)"
     }
 
-    static func time(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "dd.MM.yyyy HH:mm"; return f.string(from: d) }
+    static func time(_ d: Date) -> String { SecurityModel.time(d) }
 
     private func export() {
         guard let v = version, let d = current else { return }
@@ -273,7 +274,7 @@ struct ConfigEditSheet: View {
                 Button("Сохранить и снять") { save() }.keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20).frame(width: 500)
+        .padding(20).sheetSize(width: 500)
         .onAppear { password = ConfigWatch.shared.password(device.id); byKey = !device.keyFile.isEmpty }
     }
 
@@ -293,3 +294,4 @@ struct ConfigEditSheet: View {
         if p.runModal() == .OK, let u = p.url { device.keyFile = u.path }
     }
 }
+#endif

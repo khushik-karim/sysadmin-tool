@@ -177,7 +177,7 @@ struct PortScanView: View {
 
     var body: some View {
         ToolPage(tool: .portscan, subtitle: "TCP connect-сканирование. Сканируйте только свои узлы или с разрешения владельца.", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 200)
@@ -201,7 +201,7 @@ struct PortScanView: View {
                         .textFieldStyle(.roundedBorder).frame(minWidth: 160)
                 }
             }
-            HStack(spacing: 14) {
+            Bar(spacing: 14) {
                 Picker("Таймаут", selection: $model.timeout) {
                     Text("0.3 с").tag(0.3); Text("0.5 с").tag(0.5); Text("1 с").tag(1.0); Text("2 с").tag(2.0)
                 }
@@ -217,7 +217,7 @@ struct PortScanView: View {
 
             if let e = model.error { Text(e).foregroundStyle(.red) }
 
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 StatCard(title: "Проверено", value: "\(model.scanned) / \(model.total)")
                 StatCard(title: "Открыто", value: "\(model.openCount)", color: .green)
                 StatCard(title: "Время", value: model.elapsed.map { "\($0.fmt()) с" } ?? (model.running ? "…" : "—"))

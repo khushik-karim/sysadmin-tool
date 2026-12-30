@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 import CoreWLAN
@@ -357,7 +358,7 @@ struct HeatmapView: View {
     var body: some View {
         ToolPage(tool: .heatmap, subtitle: "Обойдите помещение и отмечайте на плане, где стоите: покрытие сети строится по замерам",
                  report: { model.report }) {
-            HStack(spacing: 8) {
+            Bar(spacing: 8) {
                 Button { model.loadPlan() } label: { Label("Загрузить план…", systemImage: "photo") }.fixedSize()
                 if model.plan != nil {
                     Button { model.clearPlan() } label: { Image(systemName: "grid") }
@@ -390,7 +391,7 @@ struct HeatmapView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
             }
 
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 let c = model.live
                 StatCard(title: "Сейчас", value: c.connected ? "\(c.rssi) dBm" : "нет связи",
                          color: c.connected ? WiFiFormat.quality(c.rssi).1 : .secondary, icon: "wifi")
@@ -409,7 +410,7 @@ struct HeatmapView: View {
             HeatmapCanvas(model: model, interactive: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            HStack {
+            Bar {
                 HeatLegend(metric: model.metric).frame(width: 320)
                 Spacer()
                 Text(model.status ?? (model.points.isEmpty
@@ -563,3 +564,4 @@ private struct HeatmapPrint: View {
         .environment(\.colorScheme, .dark)
     }
 }
+#endif

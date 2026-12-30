@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import Charts
 import CoreWLAN
@@ -593,3 +594,4 @@ private struct ChannelChartCard: View {
         }
     }
 }
+#endif

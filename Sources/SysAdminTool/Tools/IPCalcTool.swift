@@ -215,7 +215,7 @@ struct IPCalcView: View {
 
     var body: some View {
         ToolPage(tool: .ipcalc, subtitle: "Расчёт подсетей IPv4/IPv6: маска, диапазон, broadcast, разбиение", report: { model.report }) {
-            HStack {
+            Bar {
                 TextField("IP/префикс или IP маска, напр. 10.0.0.5/22 или 2001:db8::1/48", text: $model.input)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
@@ -245,7 +245,7 @@ struct IPCalcView: View {
 
     @ViewBuilder
     private func v4View(_ r: IPv4Result) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        Columns(alignment: .top, spacing: 12) {
             Card(title: "Подсеть") {
                 KVRow(key: "Адрес", value: IPv4Calc.str(r.address), keyWidth: 125)
                 KVRow(key: "Маска", value: "\(IPv4Calc.str(r.mask)) = /\(r.prefix)", keyWidth: 125)
@@ -260,7 +260,7 @@ struct IPCalcView: View {
                 KVRow(key: "HEX", value: String(format: "0x%08X", r.address), keyWidth: 125)
                 KVRow(key: "Целое", value: "\(r.address)", keyWidth: 125)
             }
-            .frame(minWidth: 430, maxWidth: 560)
+            .frame(minWidth: Platform.isPhone ? nil : 430, maxWidth: Platform.isPhone ? .infinity : 560)
             Card(title: "Двоичное представление") {
                 BinaryRow(label: "Адрес", value: r.address, prefix: r.prefix)
                 BinaryRow(label: "Маска", value: r.mask, prefix: r.prefix)
@@ -273,7 +273,7 @@ struct IPCalcView: View {
 
         let split = model.subnets(of: r)
         Card {
-            HStack {
+            Bar {
                 Text("Разбиение на подсети").font(.headline)
                 Spacer()
                 Stepper("Новый префикс: /\(model.splitPrefix)", value: $model.splitPrefix, in: 1...32)

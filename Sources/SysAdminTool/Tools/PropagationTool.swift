@@ -145,7 +145,7 @@ struct PropagationView: View {
     var body: some View {
         ToolPage(tool: .propagation, subtitle: "Одна запись у \(PublicResolver.all.count) публичных DNS-серверов в разных странах: обновилась ли она везде",
                  report: { model.report }) {
-            HStack {
+            Bar {
                 TextField("домен", text: $model.name)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))

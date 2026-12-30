@@ -74,7 +74,7 @@ struct DhcpView: View {
 
     var body: some View {
         ToolPage(tool: .dhcp, subtitle: "Какие серверы раздают адреса в вашей сети и нет ли среди них лишнего", report: { model.report }) {
-            HStack {
+            Bar {
                 RunButton(isRunning: model.running, startTitle: "Проверить", start: model.start, stop: model.stop)
                 if model.running { ProgressView().controlSize(.small) }
                 Text(model.status).foregroundStyle(model.failed ? Color.red : .secondary).textSelection(.enabled)
@@ -82,7 +82,7 @@ struct DhcpView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if model.done != nil || !model.servers.isEmpty {
-                        HStack(spacing: 10) {
+                        Bar(spacing: 10) {
                             StatCard(title: "Серверов DHCP", value: "\(model.count)", color: model.count == 1 ? .green : .orange, icon: "server.rack")
                             StatCard(title: "Ваш адрес", value: model.ifaces.first?.ip ?? "—", icon: "desktopcomputer")
                             StatCard(title: "Шлюз", value: model.ifaces.first { !$0.gateway.isEmpty }?.gateway ?? "—", icon: "wifi.router")

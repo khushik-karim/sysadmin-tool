@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Копии настроек сетевого оборудования: забирает их по SSH, хранит версии и сообщает об изменениях.
@@ -253,3 +254,4 @@ final class ConfigWatch: ObservableObject {
         }
     }
 }
+#endif

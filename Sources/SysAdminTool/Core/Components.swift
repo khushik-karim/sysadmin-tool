@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import UniformTypeIdentifiers
 
 struct ToolPage<Content: View>: View {
@@ -9,6 +8,24 @@ struct ToolPage<Content: View>: View {
     var report: (() -> Report)? = nil
     @ViewBuilder var content: Content
 
+    #if os(iOS)
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                content
+            }
+            .padding(16)
+            .frame(maxWidth: 760, alignment: .topLeading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .toolbar { if let report { ExportMenu(title: tool.title, report: report) } }
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -30,6 +47,7 @@ struct ToolPage<Content: View>: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
+    #endif
 }
 
 struct ConsoleView: View {
@@ -60,6 +78,9 @@ struct ConsoleView: View {
             .onChange(of: text) {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
+            #if os(iOS)
+            .frame(height: 440)
+            #endif
         }
     }
 }
@@ -83,8 +104,12 @@ struct CopyButton: View {
 
 enum Clipboard {
     static func copy(_ s: String) {
+        #if os(macOS)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(s, forType: .string)
+        #else
+        UIPasteboard.general.string = s
+        #endif
     }
 }
 
@@ -101,6 +126,7 @@ struct StatCard: View {
                 Text(title).font(.caption)
             }
             .foregroundStyle(.secondary)
+            .lineLimit(Platform.isPhone ? 2 : nil)
             Text(value)
                 .font(.system(.title3, design: .rounded).weight(.semibold))
                 .foregroundStyle(color)
@@ -144,7 +170,7 @@ struct KVRow: View {
         HStack(alignment: .firstTextBaseline) {
             Text(key)
                 .foregroundStyle(.secondary)
-                .frame(width: keyWidth, alignment: .leading)
+                .frame(width: Platform.isPhone ? min(keyWidth, 125) : keyWidth, alignment: .leading)
             Text(value.isEmpty ? "—" : value)
                 .font(mono ? .system(.body, design: .monospaced) : .body)
                 .textSelection(.enabled)
@@ -192,9 +218,11 @@ struct ExportMenu: View {
             if report().isEmpty {
                 Text("Отчёт появится после запуска проверки")
             }
+            #if os(macOS)
             Button { ReportExporter.open(title: title, report: report()) } label: {
                 Label("Открыть в браузере", systemImage: "safari")
             }
+            #endif
             Button { Clipboard.copy(ReportExporter.text(title: title, report: report())) } label: {
                 Label("Скопировать текстом", systemImage: "doc.on.doc")
             }
@@ -284,16 +312,17 @@ enum ReportExporter {
 
     @MainActor
     static func save(title: String, report: Report, kind: Kind) {
-        let panel = NSSavePanel()
-        let ext = switch kind { case .pdf: "pdf"; case .html: "html"; case .text: "txt" }
-        panel.nameFieldStringValue = fileName(title) + "." + ext
-        panel.allowedContentTypes = [kind == .pdf ? .pdf : kind == .html ? .html : .plainText]
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let name = fileName(title)
         switch kind {
-        case .pdf: HTMLToPDF.write(html(title: title, report: report), to: url)
-        case .html: try? html(title: title, report: report).write(to: url, atomically: true, encoding: .utf8)
-        case .text: try? text(title: title, report: report).write(to: url, atomically: true, encoding: .utf8)
+        case .pdf:
+            #if os(macOS)
+            Platform.saveFile(name + ".pdf", .pdf, write: { HTMLToPDF.write(html(title: title, report: report), to: $0) })
+            #else
+            let url = Platform.exportFolder.appendingPathComponent(name + ".pdf")
+            HTMLToPDF.write(html(title: title, report: report), to: url) { if $0 { Platform.share(url) } }
+            #endif
+        case .html: Platform.saveFile(name + ".html", .html, write: { try html(title: title, report: report).write(to: $0, atomically: true, encoding: .utf8) })
+        case .text: Platform.saveFile(name + ".txt", .plainText, write: { try text(title: title, report: report).write(to: $0, atomically: true, encoding: .utf8) })
         }
     }
 
@@ -304,6 +333,6 @@ enum ReportExporter {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(fileName(title) + ".html")
         guard (try? html(title: title, report: report).write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
-        NSWorkspace.shared.open(url)
+        Platform.open(url)
     }
 }

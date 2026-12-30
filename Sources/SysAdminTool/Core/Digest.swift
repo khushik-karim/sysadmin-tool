@@ -67,7 +67,11 @@ final class Digest: ObservableObject {
         if !snmp.isEmpty { out.append("🟠 SNMP, выше порога:" + list(snmp.flatMap { d in d.active.values.sorted().map { "\(d.title): \($0)" } })) }
         let fresh = LanWatch.shared.found.filter { $0.date >= start }
         if !fresh.isEmpty { out.append("🔵 Новых устройств: \(fresh.count)" + list(fresh.map(\.text))) }
+        #if os(macOS)
         let configs = ConfigWatch.shared.digest(since: start)
+        #else
+        let configs: [String] = []
+        #endif
         if !configs.isEmpty { out.append("🟣 Конфигурации:" + list(configs)) }
         let certs = CertsModel.shared.expiring
         if !certs.isEmpty { out.append("⏳ Скоро истекает:" + list(certs, 8)) }

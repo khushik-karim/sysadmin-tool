@@ -161,6 +161,9 @@ final class HTTPModel: ObservableObject {
             let subject = SecCertificateCopySubjectSummary(cert) as String? ?? "?"
             var notBefore: Date?, notAfter: Date?
             var issuer = "?"
+            #if os(iOS)
+            if let f = CertFields.parse(SecCertificateCopyData(cert) as Data) { notBefore = f.notBefore; notAfter = f.notAfter; issuer = f.commonName ?? f.organization ?? "?" }
+            #else
             let keys = [kSecOIDX509V1ValidityNotAfter, kSecOIDX509V1ValidityNotBefore, kSecOIDX509V1IssuerName] as CFArray
             if let vals = SecCertificateCopyValues(cert, keys, nil) as? [String: Any] {
                 func date(_ key: CFString) -> Date? {
@@ -178,6 +181,7 @@ final class HTTPModel: ObservableObject {
                         ?? (org?[kSecPropertyKeyValue as String] as? String) ?? "?"
                 }
             }
+            #endif
             return CertInfo(subject: subject, issuer: issuer, notBefore: notBefore, notAfter: notAfter)
         }
     }
@@ -188,7 +192,7 @@ struct HTTPView: View {
 
     var body: some View {
         ToolPage(tool: .http, subtitle: "Код ответа, заголовки, тайминги запроса и цепочка SSL-сертификатов", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 Picker("", selection: $model.method) {
                     Text("GET").tag("GET"); Text("HEAD").tag("HEAD")
                 }
@@ -215,7 +219,7 @@ struct HTTPView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 10) {
+                    StatGrid(5) {
                         StatCard(title: "Статус", value: model.status.map { "\($0) \(model.statusText)" } ?? "—",
                                  color: statusColor)
                         StatCard(title: "Время", value: model.totalMs.map { "\(Int($0)) мс" } ?? "—")
@@ -224,7 +228,7 @@ struct HTTPView: View {
                         StatCard(title: "TLS", value: model.tlsVersion.isEmpty ? "—" : model.tlsVersion)
                     }
 
-                    HStack(alignment: .top, spacing: 12) {
+                    Columns(alignment: .top, spacing: 12) {
                         Card(title: "Тайминги") {
                             if model.timings.isEmpty {
                                 Text("—").foregroundStyle(.secondary)

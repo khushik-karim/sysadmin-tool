@@ -140,8 +140,8 @@ struct DNSView: View {
     @State private var tab = 0
 
     var body: some View {
-        ToolPage(tool: .dns, subtitle: "Запросы DNS-записей через dig и сравнение публичных резолверов", report: { model.report }) {
-            HStack(spacing: 10) {
+        ToolPage(tool: .dns, subtitle: "Запросы DNS-записей и сравнение публичных резолверов", report: { model.report }) {
+            Bar(spacing: 10) {
                 TextField("Домен или IP (для PTR)", text: $model.name)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 220)
@@ -185,7 +185,7 @@ struct DNSView: View {
 
             switch tab {
             case 0:
-                HStack(spacing: 10) {
+                Bar(spacing: 10) {
                     StatCard(title: "Статус", value: model.status ?? "—",
                              color: model.status == "NOERROR" ? .green : (model.status == nil ? .primary : .orange))
                     StatCard(title: "Время ответа", value: model.queryTime ?? "—")

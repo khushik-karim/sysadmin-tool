@@ -11,6 +11,36 @@ struct KnowledgeView: View {
     private var words: [String] { Knowledge.words(query) }
     private var article: Knowledge.Article? { base?.articles.first { $0.id == last } ?? base?.articles.first }
 
+    #if os(iOS)
+    @State private var opened: String?
+
+    var body: some View {
+        List {
+            if let base {
+                if words.isEmpty {
+                    ForEach(base.sections) { s in
+                        Section(s.title) { ForEach(s.articles) { a in
+                            Button { opened = a.id } label: { VStack(alignment: .leading, spacing: 2) { Text(a.title).foregroundStyle(Color.primary); Text(a.summary).font(.caption).foregroundStyle(Color.secondary).lineLimit(2) } }
+                        } }
+                    }
+                } else {
+                    let hits = base.find(query)
+                    ForEach(hits) { h in
+                        Button { opened = h.id } label: { VStack(alignment: .leading, spacing: 2) { Text(h.article.title).foregroundStyle(Color.primary); Text(h.place).font(.caption).foregroundStyle(Color.secondary).lineLimit(2) } }
+                    }
+                    if hits.isEmpty { ContentUnavailableView("Ничего не найдено", systemImage: "magnifyingglass", description: Text("Попробуйте одно слово или номер: vlan, 443, poe.")) }
+                }
+            }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "3389, dfs, 568b, mtu…")
+        .autocorrectionDisabled().textInputAutocapitalization(.never)
+        .navigationDestination(item: $opened) { id in
+            if let a = base?.articles.first(where: { $0.id == id }) { page(a).padding(.leading, 16).navigationTitle("Статья").navigationBarTitleDisplayMode(.inline)
+                .onAppear { last = a.id }
+                .toolbar { ExportMenu(title: Tool.knowledge.title, report: { report }) } }
+        }
+    }
+    #else
     var body: some View {
         ToolPage(tool: .knowledge, subtitle: "Стандарты сети: кабели, Wi-Fi, адреса, порты и коды. Работает без интернета", report: { report }) {
             if let base {
@@ -48,6 +78,8 @@ struct KnowledgeView: View {
         .overlay { if !words.isEmpty, hits.isEmpty { ContentUnavailableView("Ничего не найдено", systemImage: "magnifyingglass", description: Text("Попробуйте одно слово или номер: vlan, 443, poe.")) } }
         .onChange(of: query) { if let first = base.find(query).first { last = first.id } }
     }
+
+    #endif
 
     private func page(_ a: Knowledge.Article) -> some View {
         ScrollViewReader { proxy in
@@ -104,7 +136,7 @@ struct KnowledgeView: View {
             }
         }
         if let head = b.head, let rows = b.rows {
-            let w = Knowledge.widths(b, total: width, char: 8.2, cap: 38)
+            let w = Knowledge.widths(b, total: width, char: 8.2, cap: Platform.isPhone ? 24 : 38, scroll: Platform.isPhone)
             VStack(alignment: .leading, spacing: 0) {
                 line(head, w).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(rows.indices, id: \.self) { n in
@@ -115,6 +147,7 @@ struct KnowledgeView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor).opacity(0.6)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            .wideScroll()
         }
     }
 

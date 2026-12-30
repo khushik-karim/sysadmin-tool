@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import Combine
 import ServiceManagement
@@ -117,3 +118,4 @@ final class StatusBar: NSObject, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 }
+#endif

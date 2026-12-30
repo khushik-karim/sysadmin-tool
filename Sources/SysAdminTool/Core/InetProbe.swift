@@ -1,4 +1,6 @@
+#if os(macOS)
 import CoreWLAN
+#endif
 import Foundation
 
 /// Сбор фактов для диагностики интернета. Прав администратора не нужно, настройки не меняются.
@@ -73,7 +75,9 @@ struct InetProbe {
         var f = Inet.Facts()
         let ports = await NetInfo.hardwarePorts(), route = await Self.route([]), out = await Self.route(["1.1.1.1"], host: true)
         let all = NetInfo.interfaces().filter { $0.isUp && $0.isRunning && !$0.isLoopback }
+        #if os(macOS)
         let wlan = CWWiFiClient.shared().interface()
+        #endif
         // Физические интерфейсы; VPN (utun, ppp, ipsec) и виртуальные сети (bridge, vmnet) не в счёт.
         var phys: [(NetInterface, String)] = []
         for i in all where i.name.hasPrefix("en") && !i.ipv4.isEmpty {
@@ -82,16 +86,24 @@ struct InetProbe {
         }
         let routed = all.first { $0.name == (out.interface ?? route.interface) }
         let pick = phys.first { !$0.1.isEmpty && $0.0.name == routed?.name } ?? phys.first { !$0.1.isEmpty } ?? routed.map { ($0, "") }
-            ?? phys.first ?? wlan.flatMap { w in w.wlanChannel() == nil ? nil : all.first { $0.name == w.interfaceName } }.map { ($0, "") }
-        guard let (i, gw) = pick else { f.wifiOff = wlan.map { !$0.powerOn() } ?? false; return f }
-        f.link = true
+            ?? phys.first
+        #if os(macOS)
+        let found = pick ?? wlan.flatMap { w in w.wlanChannel() == nil ? nil : all.first { $0.name == w.interfaceName } }.map { ($0, "") }
+        guard let (i, gw) = found else { f.wifiOff = wlan.map { !$0.powerOn() } ?? false; return f }
         f.wifi = i.name == wlan?.interfaceName
+        #else
+        guard let (i, gw) = pick else { return f }
+        f.wifi = i.name == "en0"
+        #endif
+        f.link = true
         f.name = ports[i.name] ?? i.name
         f.ip = i.ipv4.first?.address ?? ""
         f.v6 = i.ipv6.contains { $0.hasPrefix("2") || $0.hasPrefix("3") }
         f.gateway = gw
         f.vpn = !gw.isEmpty && routed != nil && routed!.name != i.name && !routed!.name.hasPrefix("en")
+        #if os(macOS)
         if f.wifi, let r = wlan?.rssiValue(), r < 0 { f.rssi = r }
+        #endif
         f.proxy = proxyOverride.map { "\($0.0):\($0.1)" } ?? Self.proxy()
         return f
     }

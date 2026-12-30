@@ -219,7 +219,7 @@ struct DNSBLView: View {
 
     var body: some View {
         ToolPage(tool: .dnsbl, subtitle: "Не попал ли почтовый сервер или домен в чёрные списки спама", report: { model.report }) {
-            HStack {
+            Bar {
                 TextField("домен, адрес почты или IPv4", text: $model.input)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
@@ -232,7 +232,7 @@ struct DNSBLView: View {
                 ProgressView(value: Double(model.done), total: Double(model.total))
             }
             if !model.targets.isEmpty {
-                HStack(spacing: 10) {
+                Bar(spacing: 10) {
                     StatCard(title: "Адресов и доменов", value: "\(model.targets.count)")
                     StatCard(title: "Списков", value: "\(DNSBL.ipLists.count) + \(DNSBL.domainLists.count) для доменов")
                     StatCard(title: "Попаданий", value: "\(model.listed)",
@@ -274,7 +274,7 @@ struct DNSBLView: View {
                         }
                     }
                     Spacer()
-                    Text(r.list.zone).font(.caption.monospaced()).foregroundStyle(.tertiary)
+                    if !Platform.isPhone { Text(r.list.zone).font(.caption.monospaced()).foregroundStyle(.tertiary) }
                 }
             }
         }

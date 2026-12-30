@@ -292,7 +292,7 @@ struct CertsView: View {
     var body: some View {
         ToolPage(tool: .certs, subtitle: "Когда закончатся SSL-сертификаты и регистрация доменов, с предупреждениями за 30, 14 и 7 дней",
                  report: { model.report }) {
-            HStack {
+            Bar {
                 TextField("домен или домен:порт (например mail.example.com:993)", text: $model.newHost)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
@@ -303,13 +303,13 @@ struct CertsView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(model.running || model.targets.isEmpty)
             }
-            HStack {
+            Bar {
                 Toggle("Уведомлять за 30, 14, 7 и 1 день", isOn: $model.notify).toggleStyle(.checkbox)
                 Spacer()
                 if model.running { ProgressView().controlSize(.small) }
             }
             if let e = model.error { Text(e).foregroundStyle(.red) }
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 StatCard(title: "В списке", value: "\(model.targets.count)")
                 StatCard(title: "Сертификаты за 30 дней", value: "\(model.expiringSoon)", color: model.expiringSoon > 0 ? .orange : .green)
                 StatCard(title: "Домены за 30 дней", value: "\(model.domainsSoon)", color: model.domainsSoon > 0 ? .orange : .green)

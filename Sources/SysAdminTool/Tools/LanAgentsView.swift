@@ -10,7 +10,7 @@ struct LanAgentsCard: View {
 
     var body: some View {
         Card {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 Text("Агенты").font(.headline)
                 if store.agents.isEmpty { Text("Добавьте компьютеры с агентом, чтобы мерить скорость до них одной кнопкой или по расписанию").foregroundStyle(.secondary) }
                 Spacer(minLength: 8)
@@ -60,7 +60,7 @@ struct LanAgentsCard: View {
 
     private func row(_ a: LanAgents.Agent) -> some View {
         let p = store.last(a), now = store.current == a.id, link = store.links[a.id] ?? .unknown
-        return HStack(spacing: 10) {
+        return Bar(spacing: 10) {
             Circle().fill(Self.dot(link).0).frame(width: 9, height: 9).help(Self.dot(link).1).accessibilityLabel(Self.dot(link).1)
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.title).lineLimit(1)
@@ -105,15 +105,15 @@ struct LanAgentEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Агент").font(.title2.bold())
             Form {
-                TextField("Имя", text: $agent.name, prompt: Text("Файловый сервер"))
-                TextField("Адрес", text: $agent.host, prompt: Text("192.168.1.20"))
-                TextField("Код доступа", text: $agent.code)
+                FormField("Имя", text: $agent.name, prompt: "Файловый сервер")
+                FormField("Адрес", text: $agent.host, prompt: "192.168.1.20")
+                FormField("Код доступа", text: $agent.code)
                 Toggle("Мерить по расписанию", isOn: $agent.auto)
             }
             if let error { Text(error).foregroundStyle(.red) }
             HStack { Spacer(); Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Сохранить") { error = LanAgents.shared.save(agent); if error == nil { dismiss() } }.keyboardShortcut(.defaultAction) }
-        }.padding(20).frame(width: 420)
+        }.padding(20).sheetSize(width: 420)
     }
 }
 
@@ -129,7 +129,7 @@ struct LanAgentHistory: View {
             Text(LanAgents.usual(all, from: agent.baseFrom).map { "Обычная скорость: приём \(SpeedTestModel.fmtSpeed($0.down)), передача \(SpeedTestModel.fmtSpeed($0.up)) Мбит/с" }
                  ?? "Обычная скорость станет известна после трёх удачных замеров").foregroundStyle(.secondary)
             SpeedChart(down: ok.compactMap(\.down), up: ok.compactMap(\.up)).frame(height: 150)
-            HStack(spacing: 16) {
+            Bar(spacing: 16) {
                 Label("приём", systemImage: "circle.fill").foregroundStyle(.blue)
                 Label("передача", systemImage: "circle.fill").foregroundStyle(.purple)
                 Text("по замерам, последние справа").foregroundStyle(.secondary)
@@ -140,9 +140,9 @@ struct LanAgentHistory: View {
                 TableColumn("Передача") { Text(SpeedTestModel.fmtSpeed($0.p.up)).foregroundStyle($0.p.low ? Color.orange : .primary) }.width(70)
                 TableColumn("Задержка") { Text(msText($0.p.ping)) }.width(70)
                 TableColumn("Примечание") { Text($0.p.error ?? ($0.p.low ? "ниже обычной" : "")).foregroundStyle(.secondary).help($0.p.error ?? "") }
-            }.frame(height: 240)
+            }.frame(height: Platform.isPhone ? nil : 240)
             HStack { Spacer(); Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction) }
-        }.padding(20).frame(width: 640)
+        }.padding(20).sheetSize(width: 640)
     }
 
     struct Row: Identifiable { let p: LanAgents.Point; var id: Double { p.time } }

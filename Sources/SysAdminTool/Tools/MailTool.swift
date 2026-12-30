@@ -461,7 +461,7 @@ struct MailView: View {
 
     var body: some View {
         ToolPage(tool: .mail, subtitle: "MX, SPF, DKIM и DMARC почтового домена с подсказками по исправлению", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 TextField("Домен или адрес почты", text: $model.domain)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 240)
@@ -475,12 +475,12 @@ struct MailView: View {
                 if !model.checks.isEmpty { CopyButton(text: ReportExporter.text(title: "Проверка почты", report: model.report)) }
             }
 
-            HStack(spacing: 6) {
+            Bar(spacing: 6) {
                 if model.running { ProgressView().controlSize(.small) }
                 if let s = model.status { Text(s).foregroundStyle(.secondary) }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            StatGrid(4) {
                 ForEach([MailSection.mx, .spf, .dkim, .dmarc], id: \.self) { s in
                     let level = model.level(s)
                     StatCard(title: "\(s.rawValue) · \(s.hint)",

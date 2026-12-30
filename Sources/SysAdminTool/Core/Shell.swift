@@ -10,7 +10,16 @@ enum Shell {
 
     /// timeout — через сколько секунд принудительно завершить утилиту (nil — ждать сколько угодно).
     static func run(_ path: String, _ args: [String], timeout: Double? = nil) async -> Result {
-        await withCheckedContinuation { cont in
+        #if os(iOS) || NATIVE_TOOLS
+        // На iPhone команд нет: их заменяет NativeTools.
+        final class Buffer: @unchecked Sendable { var text = "" }
+        return await withCheckedContinuation { cont in
+            let b = Buffer()
+            let t = NativeTools.start(path, args, emit: { b.text += $0 }, done: { cont.resume(returning: Result(output: b.text, status: $0)) })
+            if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { t.stop() } }
+        }
+        #else
+        return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: path)
@@ -36,6 +45,7 @@ enum Shell {
                                               status: process.terminationStatus))
             }
         }
+        #endif
     }
 }
 
@@ -48,8 +58,13 @@ final class CommandRunner: ObservableObject {
     var onLine: ((String) -> Void)?
     var onFinish: (() -> Void)?
 
+    #if os(iOS) || NATIVE_TOOLS
+    private var native: NativeTools?
+    #else
     private var process: Process?
+    #endif
     private var partial = ""
+    private var launch = 0
     private let maxOutput = 400_000
 
     func run(_ path: String, _ args: [String], header: String? = nil) {
@@ -57,6 +72,17 @@ final class CommandRunner: ObservableObject {
         output = header.map { $0 + "\n" } ?? ""
         partial = ""
 
+        #if os(iOS) || NATIVE_TOOLS
+        // Номер запуска: вывод остановленной команды не должен попасть в новую.
+        launch += 1
+        let current = launch
+        isRunning = true
+        native = NativeTools.start(path, args, emit: { [weak self] text in
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self?.launch == current { self?.append(text) } } }
+        }, done: { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self?.launch == current { self?.finish() } } }
+        })
+        #else
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = args
@@ -88,9 +114,13 @@ final class CommandRunner: ObservableObject {
             pipe.fileHandleForReading.readabilityHandler = nil
             output += "Ошибка запуска: \(error.localizedDescription)\n"
         }
+        #endif
     }
 
     func stop() {
+        #if os(iOS) || NATIVE_TOOLS
+        native?.stop()
+        #else
         if let p = process, p.isRunning {
             p.interrupt()          // SIGINT — ping успеет напечатать статистику
             let ref = p
@@ -98,6 +128,7 @@ final class CommandRunner: ObservableObject {
                 if ref.isRunning { ref.terminate() }
             }
         }
+        #endif
     }
 
     func clear() { output = "" }
@@ -120,7 +151,11 @@ final class CommandRunner: ObservableObject {
             onLine?(partial)
             partial = ""
         }
+        #if os(iOS) || NATIVE_TOOLS
+        native = nil
+        #else
         process = nil
+        #endif
         isRunning = false
         onFinish?()
     }

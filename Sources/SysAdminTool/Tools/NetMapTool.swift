@@ -41,7 +41,7 @@ final class NetMapModel: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(300))
             }
             guard !Task.isCancelled else { return }
-            await probe(lan.hosts.filter { $0.hostname != "этот Mac" }.map(\.ip))
+            await probe(lan.hosts.filter { $0.hostname != Platform.thisDevice }.map(\.ip))
             guard !Task.isCancelled else { return }
             status = "Устройств в сети: \(lan.hosts.count)"
             running = false
@@ -86,7 +86,7 @@ final class NetMapModel: ObservableObject {
         for h in lan.hosts {
             seen.insert(h.mac)
             let known = lan.history[h.mac]
-            let isSelf = h.hostname == "этот Mac"
+            let isSelf = h.hostname == Platform.thisDevice
             var (kind, reason) = DeviceClassifier.classify(.init(
                 mac: h.mac, vendor: OUI.vendor(h.mac) ?? "", hostname: h.hostname,
                 isGateway: h.ip == gateway, isSelf: isSelf, ports: ports[h.ip] ?? []))
@@ -147,7 +147,7 @@ final class NetMapModel: ObservableObject {
 struct NetMapView: View {
     @ObservedObject var model: NetMapModel
     @ObservedObject var lan: LANModel
-    @State private var width: CGFloat = 800
+    @State private var width: CGFloat = Platform.isPhone ? 340 : 800
 
     private let gutter: CGFloat = 40
     private let spacing: CGFloat = 12
@@ -160,18 +160,18 @@ struct NetMapView: View {
             return items.isEmpty ? nil : (k, items)
         }
         ToolPage(tool: .netmap, subtitle: "Схема локальной сети: роутер и устройства по типам", report: { model.report(lan: lan) }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 RunButton(isRunning: model.running || lan.sweeping, startTitle: "Сканировать сеть",
                           start: { model.start(lan: lan) }, stop: { model.stop(lan: lan) })
                 Toggle("Показывать не в сети", isOn: $model.showOffline)
                 Spacer()
-                Text("Двойной щелчок — имя и тип, правый клик — действия").font(.caption).foregroundStyle(.secondary)
+                Text(Platform.isPhone ? "Удерживайте устройство, чтобы открыть действия" : "Двойной щелчок — имя и тип, правый клик — действия").font(.caption).foregroundStyle(.secondary)
             }
-            HStack(spacing: 6) {
+            Bar(spacing: 6) {
                 if model.running || lan.sweeping { ProgressView().controlSize(.small) }
                 if let s = model.status ?? lan.status { Text(s).foregroundStyle(.secondary) }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            StatGrid(4) {
                 let online = devices.filter(\.online)
                 StatCard(title: "В сети", value: "\(online.count)", icon: "dot.radiowaves.left.and.right")
                 StatCard(title: "Тип определён", value: online.isEmpty ? "—" : "\(online.filter { $0.kind != .other }.count) из \(online.count)",
@@ -190,6 +190,8 @@ struct NetMapView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        // Меряем место, а не саму схему: иначе широкая схема не сузится.
+                        Color.clear.frame(height: 0).background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { width = g.size.width } })
                         node(icon: "globe", title: "Интернет", subtitle: "внешняя сеть", tint: .blue)
                         connector(height: 18)
                         if let router {
@@ -204,7 +206,6 @@ struct NetMapView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { width = g.size.width } })
                 }
             }
         }
@@ -237,7 +238,7 @@ struct NetMapView: View {
             }
         }
         .padding(10)
-        .frame(width: 340, alignment: .leading)
+        .frame(maxWidth: 340, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(nsColor: .separatorColor).opacity(0.6)))
     }

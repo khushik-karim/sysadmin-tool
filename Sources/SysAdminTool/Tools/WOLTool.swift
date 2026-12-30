@@ -120,6 +120,18 @@ final class WOLModel: ObservableObject {
     }
 }
 
+/// Список с прокруткой; на iPhone прокручивается вся страница.
+private struct DeviceList<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        #if os(macOS)
+        List { content }.listStyle(.inset)
+        #else
+        VStack(alignment: .leading, spacing: 10) { content }
+        #endif
+    }
+}
+
 struct WOLView: View {
     @ObservedObject var model: WOLModel
 
@@ -178,7 +190,7 @@ struct WOLView: View {
             if model.devices.isEmpty {
                 Text("Список пуст").foregroundStyle(.secondary)
             }
-            List {
+            DeviceList {
                 ForEach(model.devices) { d in
                     HStack {
                         Image(systemName: "desktopcomputer")
@@ -202,7 +214,10 @@ struct WOLView: View {
                     .padding(.vertical, 2)
                 }
             }
-            .listStyle(.inset)
+            if Platform.isPhone {
+                Text("Apple не даёт программам рассылать пакеты всей сети без особого разрешения, поэтому на iPhone компьютер в этой же сети может не проснуться. Через роутер работает: впишите в поле Broadcast его адрес, если на нём настроена пересылка Wake-on-LAN.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -163,12 +163,12 @@ struct MonthReportSheet: View {
         let list = model.months(p).filter { $0.sum.total > 0 }
         let title = "Доступность за месяц", down = list.reduce(0) { $0 + $1.down }, avg = MonitorModel.average(list)
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            Bar {
                 Text("Отчёт о доступности").font(.title2.bold())
                 Spacer()
                 Picker("", selection: $chosen) { ForEach(periods) { Text($0.title).tag($0.id) } }.labelsHidden().fixedSize()
             }
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 StatCard(title: "Средняя доступность", value: MonitorHistory.percent(avg), color: SnmpView.color(MonitorModel.shareTone(avg)))
                 StatCard(title: "Узлов", value: "\(list.count)")
                 StatCard(title: "Падений", value: "\(list.reduce(0) { $0 + $1.falls })")
@@ -187,15 +187,15 @@ struct MonthReportSheet: View {
                 TableColumn("Проверялся") { n in Text("\((n.watched * 100).fmt(0)) %").monospacedDigit().foregroundStyle(n.watched < 0.9 ? .orange : .primary) }.width(80)
             }
             .overlay { if list.isEmpty { Text("За этот период проверок не было").foregroundStyle(.secondary) } }
-            HStack {
+            Bar {
                 Text(p.dates).foregroundStyle(.secondary)
                 Spacer()
-                Button("Открыть в браузере") { ReportExporter.open(title: title, report: model.monthReport(p)) }.disabled(list.isEmpty)
+                if !Platform.isPhone { Button("Открыть в браузере") { ReportExporter.open(title: title, report: model.monthReport(p)) }.disabled(list.isEmpty) }
                 Button("Сохранить PDF…") { ReportExporter.save(title: title, report: model.monthReport(p), kind: .pdf) }.disabled(list.isEmpty)
                 Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(minWidth: 760, minHeight: 520)
+        .sheetSize(minWidth: 760, minHeight: 520)
     }
 }

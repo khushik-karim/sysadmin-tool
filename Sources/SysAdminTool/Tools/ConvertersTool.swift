@@ -1,5 +1,5 @@
 import SwiftUI
-import AppKit
+import UniformTypeIdentifiers
 import CryptoKit
 
 // MARK: - Логика (без UI)
@@ -274,11 +274,7 @@ final class ConvertersModel: ObservableObject {
     }
 
     func pickFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        hashFile(url)
+        Platform.openFile([.data]) { self.hashFile($0) }
     }
 
     func hashFile(_ url: URL) {
@@ -339,7 +335,7 @@ struct ConvertersView: View {
     private var base64: some View {
         let out = model.b64Output
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            Bar {
                 Picker("", selection: $model.b64Decode) {
                     Text("Кодировать").tag(false)
                     Text("Декодировать").tag(true)
@@ -382,7 +378,7 @@ struct ConvertersView: View {
                 }
                 if let p = model.fileProgress { ProgressView(value: p) }
                 if !model.fileHashes.isEmpty { hashTable(model.fileHashes) }
-                Text("Можно перетащить файл в это окно.").font(.caption).foregroundStyle(.secondary)
+                if !Platform.isPhone { Text("Можно перетащить файл в это окно.").font(.caption).foregroundStyle(.secondary) }
             }
             .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                 guard let p = providers.first else { return false }
@@ -391,7 +387,7 @@ struct ConvertersView: View {
                 }
                 return true
             }
-            HStack {
+            Bar {
                 Text("Сравнить с:")
                 TextField("вставьте ожидаемый хэш с сайта загрузки", text: $model.compare)
                     .textFieldStyle(.roundedBorder)
@@ -440,11 +436,11 @@ struct ConvertersView: View {
                         ForEach(t.claims, id: \.0) { KVRow(key: $0.0, value: $0.1, mono: false, keyWidth: 150) }
                     }
                 }
-                HStack(alignment: .top, spacing: 10) {
+                Columns(alignment: .top, spacing: 10) {
                     Card(title: "Заголовок") { json(t.header) }
                     if !t.payload.isEmpty { Card(title: "Данные (payload)") { json(t.payload) } }
                 }
-                Text("Подпись не проверяется: для этого нужен ключ. Токен разбирается только на этом компьютере.")
+                Text("Подпись не проверяется: для этого нужен ключ. Токен разбирается только на этом устройстве.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Label("Это не JWT: ожидаются три части через точку (header.payload.signature)", systemImage: "xmark.octagon")
@@ -465,7 +461,7 @@ struct ConvertersView: View {
 
     private var time: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            Bar {
                 TextField("1735689600, 1735689600000 или 2025-01-01 12:00:00", text: $model.timeInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
@@ -503,13 +499,13 @@ struct ConvertersView: View {
         let bits = Converters.entropy(length: Int(model.pwLength), sets: sets)
         let (word, color) = Converters.strength(bits)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            Bar {
                 Text("Длина: \(Int(model.pwLength))").frame(width: 80, alignment: .leading)
                 Slider(value: $model.pwLength, in: 8...64, step: 1).frame(maxWidth: 300)
                 Button { model.generatePasswords() } label: { Label("Сгенерировать", systemImage: "arrow.clockwise") }
                     .buttonStyle(.borderedProminent)
             }
-            HStack(spacing: 16) {
+            Bar(spacing: 16) {
                 Toggle("A–Z", isOn: $model.pwUpper)
                 Toggle("a–z", isOn: $model.pwLower)
                 Toggle("0–9", isOn: $model.pwDigits)
@@ -544,7 +540,7 @@ struct ConvertersView: View {
 
     private var uuid: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            Bar {
                 Stepper("Количество: \(model.uuidCount)", value: $model.uuidCount, in: 1...100)
                 Toggle("Заглавные", isOn: $model.uuidUpper).toggleStyle(.checkbox)
                 Button { model.generateUUIDs() } label: { Label("Сгенерировать", systemImage: "arrow.clockwise") }

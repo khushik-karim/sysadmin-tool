@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Переход из одного инструмента в другой с подставленным адресом
 /// (например, «Пинг» из списка устройств LAN).
@@ -67,11 +66,10 @@ struct DeviceMenu: View {
     }
 
     private func open(_ s: String) {
-        if let u = URL(string: s) { NSWorkspace.shared.open(u) }
+        if let u = URL(string: s) { Platform.open(u) }
     }
 
     private func copy(_ s: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+        Clipboard.copy(s)
     }
 }

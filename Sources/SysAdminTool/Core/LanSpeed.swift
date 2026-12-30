@@ -26,7 +26,11 @@ enum LanSpeed {
         var bytes: UInt64 = 0
     }
 
+#if os(iOS)
+    static var deviceName: String { clean(Optional("iPhone") ?? "Mac") }
+#else
     static var deviceName: String { clean(Host.current().localizedName ?? "Mac") }
+#endif
 
     /// Имя пришло из сети: одна строка, без управляющих символов и не длиннее 60 знаков.
     static func clean(_ s: String) -> String {
@@ -184,7 +188,7 @@ final class LanSpeedServer: @unchecked Sendable {
     private var connections = 0
 
     /// Пустой код — пускать всех из локальной сети. Агент подписывается, чтобы в поиске его было видно.
-    init(code: String = "", agent: Bool = false) { self.code = LanCode.clean(code); system = agent ? "macOS, агент" : "macOS" }
+    init(code: String = "", agent: Bool = false) { self.code = LanCode.clean(code); system = agent ? "macOS, агент" : Platform.system }
 
     private func sync<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
     private var isStopped: Bool { sync { stopped } }

@@ -1,0 +1,36 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A10000000000000000000100 = {isa = PBXBuildFile; fileRef = A10000000000000000000200; };
+		A10000000000000000000200 = {isa = PBXFileReference; lastKnownFileType = file; name = oui.deflate; path = "../Resources/oui/oui.deflate"; sourceTree = "<group>"; };
+		A10000000000000000000101 = {isa = PBXBuildFile; fileRef = A10000000000000000000201; };
+		A10000000000000000000201 = {isa = PBXFileReference; lastKnownFileType = text.json; name = security.json; path = "../Resources/security/security.json"; sourceTree = "<group>"; };
+		A10000000000000000000102 = {isa = PBXBuildFile; fileRef = A10000000000000000000202; };
+		A10000000000000000000202 = {isa = PBXFileReference; lastKnownFileType = text.json; name = knowledge.json; path = "../Resources/knowledge/knowledge.json"; sourceTree = "<group>"; };
+		A10000000000000000000103 = {isa = PBXBuildFile; fileRef = A10000000000000000000203; };
+		A10000000000000000000203 = {isa = PBXFileReference; lastKnownFileType = folder; name = pics; path = "../Resources/knowledge/pics"; sourceTree = "<group>"; };
+		A10000000000000000000104 = {isa = PBXBuildFile; fileRef = A10000000000000000000204; };
+		A10000000000000000000204 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		A10000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2730; }; buildConfigurationList = A10000000000000000000002; compatibilityVersion = "Xcode 16.0"; developmentRegion = ru; hasScannedForEncodings = 0; knownRegions = (ru, Base); mainGroup = A10000000000000000000003; productRefGroup = A10000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000005); };
+		A10000000000000000000003 = {isa = PBXGroup; children = (A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000004); sourceTree = "<group>"; };
+		A10000000000000000000004 = {isa = PBXGroup; children = (A10000000000000000000009); name = Products; sourceTree = "<group>"; };
+		A10000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; name = SysAdminTool; path = ../Sources/SysAdminTool; sourceTree = "<group>"; };
+		A10000000000000000000007 = {isa = PBXGroup; children = (A10000000000000000000200, A10000000000000000000201, A10000000000000000000202, A10000000000000000000203, A10000000000000000000204); name = Resources; sourceTree = "<group>"; };
+		A10000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000009 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SysAdminTool.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = A1000000000000000000000A; buildPhases = (A1000000000000000000000B, A1000000000000000000000C, A1000000000000000000000D); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (A10000000000000000000006); name = SysAdminTool; productName = SysAdminTool; productReference = A10000000000000000000009; productType = "com.apple.product-type.application"; };
+		A1000000000000000000000B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000C = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000D = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000100, A10000000000000000000101, A10000000000000000000102, A10000000000000000000103, A10000000000000000000104); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; ONLY_ACTIVE_ARCH = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; GCC_OPTIMIZATION_LEVEL = 0; ENABLE_TESTABILITY = YES; DEBUG_INFORMATION_FORMAT = dwarf; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; }; name = Debug; };
+		A10000000000000000000015 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; SWIFT_COMPILATION_MODE = wholemodule; VALIDATE_PRODUCT = YES; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; }; name = Release; };
+		A10000000000000000000016 = {isa = XCBuildConfiguration; buildSettings = {INFOPLIST_FILE = Info.plist; GENERATE_INFOPLIST_FILE = NO; PRODUCT_BUNDLE_IDENTIFIER = "local.sysadmintool.ios"; PRODUCT_NAME = "$(TARGET_NAME)"; MARKETING_VERSION = 1.20; CURRENT_PROJECT_VERSION = 21; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); SUPPORTS_MACCATALYST = NO; }; name = Debug; };
+		A10000000000000000000017 = {isa = XCBuildConfiguration; buildSettings = {INFOPLIST_FILE = Info.plist; GENERATE_INFOPLIST_FILE = NO; PRODUCT_BUNDLE_IDENTIFIER = "local.sysadmintool.ios"; PRODUCT_NAME = "$(TARGET_NAME)"; MARKETING_VERSION = 1.20; CURRENT_PROJECT_VERSION = 21; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); SUPPORTS_MACCATALYST = NO; }; name = Release; };
+		A10000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000014, A10000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A1000000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000016, A10000000000000000000017); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = A10000000000000000000001;
+}

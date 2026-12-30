@@ -32,14 +32,14 @@ struct MonitorHistorySheet: View {
             Row(id: i, b: b, falls: falls.filter { $0.start >= b.start && $0.start < b.start.addingTimeInterval(rs) }.count)
         }
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            Bar(alignment: .firstTextBaseline) {
                 Text("История: \(target.label)").font(.title2.bold()).lineLimit(1)
                 if let c = target.comment { Text(c).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
                 Picker("", selection: $period) { ForEach(HistoryPeriod.allCases) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 StatCard(title: "Доступность за сутки", value: MonitorHistory.percent(sums[0].share))
                 StatCard(title: "За 7 дней", value: MonitorHistory.percent(sums[1].share))
                 StatCard(title: "За 30 дней", value: MonitorHistory.percent(sums[2].share))
@@ -62,7 +62,7 @@ struct MonitorHistorySheet: View {
                 TableColumn("Падений") { r in Text(r.falls > 0 ? "\(r.falls)" : "—").monospacedDigit() }
             }
             .overlay { if rows.isEmpty { Text("За этот период проверок не было").foregroundStyle(.secondary) } }
-            HStack {
+            Bar {
                 Text("Доступность — доля удачных проверок. Время на паузе и когда мониторинг не работал не учитывается.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -70,7 +70,7 @@ struct MonitorHistorySheet: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 820, minHeight: 600)
+        .sheetSize(minWidth: 820, minHeight: 600)
     }
 }
 

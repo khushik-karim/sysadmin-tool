@@ -61,7 +61,7 @@ struct PingView: View {
 
     var body: some View {
         ToolPage(tool: .ping, subtitle: "Проверка доступности узла, задержки, потерь и джиттера", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 220)
@@ -84,7 +84,7 @@ struct PingView: View {
                 RunButton(isRunning: model.runner.isRunning, start: model.start, stop: model.stop)
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 10) {
+            StatGrid(6) {
                 StatCard(title: "Отпр. / получ.", value: "\(model.sent) / \(model.received)")
                 StatCard(title: "Потери", value: "\(model.loss.fmt())%", color: model.loss == 0 ? .green : model.loss < 5 ? .orange : .red)
                 StatCard(title: "Мин", value: model.minT.map { "\($0.fmt(2)) мс" } ?? "—")
@@ -158,7 +158,7 @@ struct TracerouteView: View {
 
     var body: some View {
         ToolPage(tool: .traceroute, subtitle: "Маршрут пакетов до узла по хопам", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 TextField("Хост или IP", text: $model.host)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 220)
@@ -197,7 +197,7 @@ struct WhoisView: View {
 
     var body: some View {
         ToolPage(tool: .whois, subtitle: "Регистрационные данные домена, IP-адреса или AS", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 TextField("Домен, IP или ASxxxx", text: $model.query)
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 260)

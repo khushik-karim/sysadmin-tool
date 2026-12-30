@@ -106,7 +106,7 @@ final class LanSpeedModel: ObservableObject {
             if !LanAgents.shared.agents.isEmpty { Self.agents(&r) }
             return r
         }
-        var r = Report("Этот компьютер ↔ \(Self.title(x)), \(target)")
+        var r = Report("Это устройство ↔ \(Self.title(x)), \(target)")
         r.metrics([
             RMetric("Приём", "\(SpeedTestModel.fmtSpeed(x.down)) Мбит/с", .accent, note: "оттуда сюда"),
             RMetric("Передача", "\(SpeedTestModel.fmtSpeed(x.up)) Мбит/с", .accent, note: "отсюда туда"),
@@ -150,14 +150,14 @@ struct LanSpeedView: View {
     @ViewBuilder private var content: some View {
         let r = model.result, phase = model.running ? r?.phase : nil
         Card {
-            HStack {
+            Bar {
                 Toggle("Принимать замеры на этом устройстве", isOn: Binding(get: { model.receiving }, set: { model.receive($0) })).toggleStyle(.switch)
                 Spacer(minLength: 16)
                 Text(model.receiveError ?? model.receiveText).foregroundStyle(model.receiveError == nil ? Color.secondary : .red).textSelection(.enabled)
             }
         }
         LanAgentsCard(model: model)
-        HStack {
+        Bar {
             TextField("Адрес второго устройства", text: $model.host)
                 .textFieldStyle(.roundedBorder).font(.body.monospaced()).onSubmit(model.start)
             TextField("Код агента", text: $model.code)
@@ -171,7 +171,7 @@ struct LanSpeedView: View {
             HStack { if model.running || model.searching { ProgressView().controlSize(.small) }; Text(model.status).foregroundStyle(model.failed ? Color.red : .secondary).textSelection(.enabled) }
         }
         if !model.peers.isEmpty {
-            HStack {
+            Bar {
                 ForEach(model.peers.prefix(5)) { p in
                     Button { model.choose(p) } label: { Text("\(p.name) · \(p.ip)" + (p.system.hasSuffix("агент") ? " · агент" : "")).lineLimit(1) }.disabled(model.running)
                 }
@@ -181,7 +181,7 @@ struct LanSpeedView: View {
             big("Приём", "оттуда сюда", "arrow.down.circle.fill", .blue, phase == .down ? r?.live : r?.down, phase == .down)
             big("Передача", "отсюда туда", "arrow.up.circle.fill", .purple, phase == .up ? r?.live : r?.up, phase == .up)
         }
-        HStack(spacing: 10) {
+        Bar(spacing: 10) {
             StatCard(title: "Задержка", value: msText(r?.ping), icon: "timer")
             StatCard(title: "Джиттер", value: msText(r?.jitter), icon: "waveform")
             StatCard(title: "Под нагрузкой", value: msText(r?.loaded), icon: "gauge.with.dots.needle.67percent")
@@ -200,13 +200,14 @@ struct LanSpeedView: View {
                 Label("передача", systemImage: "circle.fill").foregroundStyle(.purple)
             }.font(.caption)
         }
-        Text("Откройте этот инструмент на обоих устройствах (macOS, Windows или Android) и на одном включите приём, а на другом нажмите «Найти». На компьютер, где программа не нужна, можно поставить агента: он ждёт замеров всегда и пускает по коду. Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Порт \(String(LanSpeed.port)), TCP и UDP: если спросит брандмауэр, разрешите.")
+        if Platform.isPhone { Text("«Найти» на iPhone может никого не увидеть: Apple не даёт программам рассылать запросы всей сети. Тогда введите адрес второго устройства вручную.").font(.callout).foregroundStyle(.secondary) }
+        Text("Откройте этот инструмент на обоих устройствах (macOS, Windows, Android или iPhone) и на одном включите приём, а на другом нажмите «Найти». На компьютер, где программа не нужна, можно поставить агента: он ждёт замеров всегда и пускает по коду. Приём доступен только из локальной сети, полученные данные сразу выбрасываются. Порт \(String(LanSpeed.port)), TCP и UDP: если спросит брандмауэр, разрешите.")
             .font(.caption).foregroundStyle(.secondary)
     }
 
     private func big(_ title: String, _ note: String, _ icon: String, _ color: Color, _ v: Double?, _ active: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack { Label(title, systemImage: icon).foregroundStyle(color).font(.headline); Text(note).font(.caption).foregroundStyle(.secondary) }
+            Bar(spacing: 8) { Label(title, systemImage: icon).foregroundStyle(color).font(.headline); Text(note).font(.caption).foregroundStyle(.secondary) }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(SpeedTestModel.fmtSpeed(v)).font(.system(size: 40, weight: .semibold, design: .rounded)).monospacedDigit()
                 Text("Мбит/с").foregroundStyle(.secondary)

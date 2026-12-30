@@ -10,7 +10,7 @@ struct SnmpWatchSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            Bar {
                 Text("Слежение по порогам").font(.title2.bold())
                 Spacer()
                 Picker("Опрос", selection: $watch.every) { ForEach(SnmpWatch.schedules, id: \.self) { Text($0 == 1 ? "каждую минуту" : "каждые \($0) минут").tag($0) } }.fixedSize()
@@ -22,13 +22,13 @@ struct SnmpWatchSheet: View {
             } else {
                 ScrollView {
                     VStack(spacing: 0) { ForEach(watch.devices) { row($0); Divider() } }
-                }.frame(minHeight: 200, maxHeight: 420)
+                }.frame(minHeight: 200, maxHeight: Platform.isPhone ? nil : 420)
             }
-            Text("Опрос идёт, пока программа открыта или работает в фоне. О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список, community и пароли SNMPv3 хранятся только на этом Mac.")
+            Text("\(Platform.isPhone ? "Опрос идёт, пока программа открыта." : "Опрос идёт, пока программа открыта или работает в фоне.") О превышении сообщаем после двух проверок подряд, вторая — через минуту. В тихие часы уведомлений нет. Список, community и пароли SNMPv3 хранятся только на этом устройстве.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack { Spacer(); Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction) }
         }
-        .padding(20).frame(width: 680)
+        .padding(20).sheetSize(width: 680)
         .sheet(item: $editing) { SnmpWatchEditor(device: $0) }
         .confirmationDialog("Удалить «\(removing?.title ?? "")» из слежения?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in
             Button("Удалить", role: .destructive) { watch.remove(d) }
@@ -81,17 +81,17 @@ struct SnmpWatchEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Устройство").font(.title2.bold())
             Form {
-                TextField("Имя", text: $device.name, prompt: Text("Коммутатор, 2 этаж"))
-                TextField("Адрес", text: $device.host, prompt: Text("192.168.1.1"))
+                FormField("Имя", text: $device.name, prompt: "Коммутатор, 2 этаж")
+                FormField("Адрес", text: $device.host, prompt: "192.168.1.1")
                 Picker("Версия", selection: version) { Text("v3").tag(3); Text("v2c").tag(2); Text("v1").tag(1) }
-                if device.v3 == nil { TextField("Community", text: $device.community) }
+                if device.v3 == nil { FormField("Community", text: $device.community) }
                 else {
-                    TextField("Пользователь", text: access.user)
+                    FormField("Пользователь", text: access.user)
                     Picker("Проверка", selection: access.auth) { ForEach(SnmpV3.Auth.allCases) { Text($0.title).tag($0) } }
                     if access.auth.wrappedValue != .none {
-                        SecureField("Пароль проверки", text: access.authPass)
+                        FormField("Пароль проверки", text: access.authPass, secure: true)
                         Picker("Шифрование", selection: access.priv) { ForEach(SnmpV3.Priv.allCases) { Text($0.title).tag($0) } }
-                        if access.priv.wrappedValue != .none { SecureField("Пароль шифрования", text: access.privPass) }
+                        if access.priv.wrappedValue != .none { FormField("Пароль шифрования", text: access.privPass, secure: true) }
                     }
                 }
                 Toggle("Следить", isOn: $device.on)
@@ -100,7 +100,7 @@ struct SnmpWatchEditor: View {
                     limit("Ошибок на порту за час", $device.errors)
                     limit("Температура, °C", $device.temp)
                     limit("Процессор, %", $device.cpu)
-                    TextField("Кроме портов", text: $device.skip, prompt: Text("ether5, wlan1"))
+                    FormField("Кроме портов", text: $device.skip, prompt: "ether5, wlan1")
                 }
             }
             Text("Сообщим, когда значение дойдёт до порога. 0 — не следить. На быстрых портах старых устройств без 64-битных счётчиков загрузку измерить нельзя.")
@@ -111,7 +111,7 @@ struct SnmpWatchEditor: View {
                     error = SnmpWatch.shared.save(device)
                     if error == nil { Task { _ = await Notifier.requestPermission() }; dismiss() }
                 }.keyboardShortcut(.defaultAction) }
-        }.padding(20).frame(width: 440)
+        }.padding(20).sheetSize(width: 440)
     }
 
     private var version: Binding<Int> {
@@ -121,5 +121,5 @@ struct SnmpWatchEditor: View {
     }
     private var access: Binding<SnmpV3> { Binding(get: { device.v3 ?? .init() }, set: { device.v3 = $0 }) }
 
-    private func limit(_ title: String, _ v: Binding<Int>) -> some View { TextField(title, value: v, format: .number.grouping(.never)) }
+    private func limit(_ title: String, _ v: Binding<Int>) -> some View { FormNumber(title, value: v) }
 }

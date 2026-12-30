@@ -247,7 +247,7 @@ struct SpeedTestView: View {
     var body: some View {
         ToolPage(tool: .speedtest, subtitle: "Скорость скачивания и отдачи, задержка и джиттер через серверы Cloudflare",
                  report: { model.report }) {
-            HStack {
+            Bar {
                 RunButton(isRunning: model.running, startTitle: "Начать тест", start: model.start, stop: model.stop)
                 Text(model.phase.rawValue).foregroundStyle(.secondary)
                 if model.running { ProgressView().controlSize(.small) }
@@ -255,13 +255,13 @@ struct SpeedTestView: View {
                 if !model.colo.isEmpty { Text("Узел Cloudflare: \(model.colo)").foregroundStyle(.secondary) }
             }
             if let e = model.error { Text(e).foregroundStyle(.red) }
-            HStack(spacing: 12) {
+            Bar(spacing: 12) {
                 bigCard("Скачивание", icon: "arrow.down.circle.fill", color: .blue,
                         value: model.phase == .download ? model.live : model.download, active: model.phase == .download)
                 bigCard("Отдача", icon: "arrow.up.circle.fill", color: .purple,
                         value: model.phase == .upload ? model.live : model.upload, active: model.phase == .upload)
             }
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 StatCard(title: "Задержка", value: model.ping.map { "\($0.fmt()) мс" } ?? "—", icon: "timer")
                 StatCard(title: "Джиттер", value: model.jitter.map { "\($0.fmt()) мс" } ?? "—", icon: "waveform")
                 StatCard(title: "Под нагрузкой", value: model.loadedPing.map { "\($0.fmt()) мс" } ?? "—",

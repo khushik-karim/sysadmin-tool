@@ -208,7 +208,7 @@ struct SnmpView: View {
 
     var body: some View {
         ToolPage(tool: .snmp, subtitle: "Нагрузка портов, ошибки, время работы и температура роутера, коммутатора или сервера", report: { model.report }) {
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 TextField("Адрес устройства", text: $model.host)
                     .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
                     .frame(minWidth: 110).onSubmit { if !model.running { model.start() } }
@@ -236,7 +236,7 @@ struct SnmpView: View {
             }
 
             if let info = model.info {
-                HStack(spacing: 10) {
+                Bar(spacing: 10) {
                     StatCard(title: "Устройство", value: info.name.isEmpty ? model.target : info.name)
                     StatCard(title: "Время работы", value: SnmpMath.uptime(info.uptime))
                     StatCard(title: "Активные порты", value: "\(model.ports.filter(\.up).count) из \(model.ports.count)")
@@ -264,7 +264,7 @@ struct SnmpView: View {
     private func chart(_ p: SnmpPort) -> some View {
         let u = SnmpMath.unit(p.history.flatMap { [$0.i ?? 0, $0.o ?? 0] }.max() ?? 0)
         return Card {
-            HStack(spacing: 14) {
+            Bar(spacing: 14) {
                 Text("Порт \(p.name)").font(.headline)
                 if !p.alias.isEmpty { Text(p.alias).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
@@ -318,7 +318,7 @@ struct SnmpV3Row: View {
     var submit: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        Bar(spacing: 10) {
             TextField("пользователь", text: $access.user).font(.system(.body, design: .monospaced)).frame(minWidth: 90)
             Picker("Проверка", selection: $access.auth) { ForEach(SnmpV3.Auth.allCases) { Text($0.title).tag($0) } }.fixedSize()
             SecureField("пароль проверки", text: $access.authPass).frame(minWidth: 90).disabled(access.auth == .none)

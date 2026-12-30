@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 /// Проверка новой версии на GitHub. Программа только сообщает о ней: скачивает и ставит пользователь.
 @MainActor
@@ -37,7 +37,7 @@ final class Updates: ObservableObject {
 
     func open() {
         guard let v = available, let u = URL(string: "https://github.com/khushik-karim/sysadmin-tool/releases/tag/v\(v)") else { return }
-        NSWorkspace.shared.open(u)
+        Platform.open(u)
     }
 
     func check() async {

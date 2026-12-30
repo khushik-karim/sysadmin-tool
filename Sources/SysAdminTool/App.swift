@@ -1,4 +1,5 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
 
 @main
@@ -61,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !Background.enabled }
 }
 
+#endif
+
 // MARK: - Навигация
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
@@ -70,6 +73,12 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     case ipcalc, wol, converters, knowledge, configs, backup
 
     var id: String { rawValue }
+
+    #if os(iOS)
+    /// iPhone не показывает программам соседние сети Wi-Fi и силу сигнала и не умеет запускать ssh, поэтому этих инструментов нет.
+    static let allCases: [Tool] = [.overview, .lan, .netmap, .discovery, .internet, .ping, .traceroute, .mtr, .speedtest, .lanspeed, .monitor, .snmp, .portscan, .security,
+                                   .dns, .whois, .propagation, .zone, .http, .certs, .mail, .dnsbl, .ipcalc, .wol, .converters, .knowledge, .backup]
+    #endif
 
     var title: String {
         switch self {
@@ -157,6 +166,18 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
     static let sections = ["Сеть", "Диагностика", "DNS и веб", "Утилиты"]
 }
 
+/// На iPhone у инструмента могут быть свои вложенные страницы (база знаний).
+private struct DetailStack<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        #if os(iOS)
+        NavigationStack { content }
+        #else
+        content
+        #endif
+    }
+}
+
 struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("lastTool") private var lastTool = Tool.overview.rawValue
@@ -166,9 +187,11 @@ struct ContentView: View {
     // Модели живут на уровне окна, чтобы процессы (ping и т.п.)
     // не прерывались при переключении инструментов.
     @StateObject private var overview = OverviewModel()
+    #if os(macOS)
     @StateObject private var wifi = WiFiModel()
     @StateObject private var heatmap = HeatmapModel()
     @StateObject private var interference = InterferenceModel()
+    #endif
     @ObservedObject private var updates = Updates.shared
     @StateObject private var lan = LANModel.shared
     @StateObject private var ping = PingModel()
@@ -241,19 +264,28 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
+            DetailStack {
             detail(for: selection ?? .overview)
                 .navigationTitle((selection ?? .overview).title)
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+            }
         }
         .onAppear {
             selection = Tool(rawValue: lastTool).flatMap { tools.isVisible($0) ? $0 : nil } ?? tools.first
+            #if os(macOS)
             NSApp.setActivationPolicy(.regular)
             StatusBar.shared.openWindow = { openWindow(id: Background.windowID) }
+            #endif
         }
         .sheet(isPresented: $tools.showSettings, onDismiss: {
             if selection.map({ !tools.isVisible($0) }) ?? true { selection = tools.first }
         }) { ToolSettingsSheet() }
+        #if os(macOS)
         // Без окна остаётся только значок в строке меню.
         .onDisappear { if Background.enabled { NSApp.setActivationPolicy(.accessory) } }
+        #endif
         .onChange(of: selection) { if let s = selection { lastTool = s.rawValue } }
         .onReceive(ToolRouter.shared.$request.compactMap { $0 }) { handle($0) }
         .onReceive(ToolRouter.shared.$show.compactMap { $0 }) { t in
@@ -313,9 +345,14 @@ struct ContentView: View {
     private func detail(for tool: Tool) -> some View {
         switch tool {
         case .overview: OverviewView(model: overview)
+        #if os(macOS)
         case .wifi: WiFiView(model: wifi)
         case .heatmap: HeatmapView(model: heatmap)
         case .interference: InterferenceView(model: interference)
+        case .configs: ConfigView()
+        #else
+        case .wifi, .heatmap, .interference, .configs: EmptyView()
+        #endif
         case .lan: LANView(model: lan)
         case .ping: PingView(model: ping)
         case .traceroute: TracerouteView(model: trace)
@@ -332,7 +369,6 @@ struct ContentView: View {
         case .wol: WOLView(model: wol)
         case .backup: BackupView(model: backup, lan: lan, wol: wol)
         case .converters: ConvertersView(model: converters)
-        case .configs: ConfigView()
         case .discovery: DiscoveryView(model: discovery)
         case .speedtest: SpeedTestView(model: speedtest)
         case .lanspeed: LanSpeedView(model: lanspeed)

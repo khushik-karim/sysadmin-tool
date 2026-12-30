@@ -371,11 +371,10 @@ final class MonitorModel: ObservableObject {
     }
 
     func importList() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.commaSeparatedText, .plainText]
-        panel.allowsOtherFileTypes = true
-        panel.message = "Список узлов: CSV или текст, по одному адресу в строке"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Platform.openFile([.commaSeparatedText, .plainText], message: "Список узлов: CSV или текст, по одному адресу в строке") { self.importList($0) }
+    }
+
+    private func importList(_ url: URL) {
         do {
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             guard size <= MonitorList.maxBytes else { notice = "Файл слишком большой для списка узлов."; return }
@@ -384,14 +383,12 @@ final class MonitorModel: ObservableObject {
     }
 
     func exportList() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "Узлы мониторинга.csv"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         let rows = sections.flatMap(\.items).map {
             MonitorList.Row(kind: $0.kind, address: $0.address, port: $0.port, comment: $0.comment, group: $0.group, parent: parent(of: $0)?.label)
         }
-        do { try MonitorList.export(rows).write(to: url, options: .atomic) } catch { notice = "Не удалось сохранить файл: \(error.localizedDescription)" }
+        Platform.saveFile("Узлы мониторинга.csv", .commaSeparatedText, write: { try MonitorList.export(rows).write(to: $0, options: .atomic) }) {
+            if case .failure(let e) = $0 { self.notice = "Не удалось сохранить файл: \(e.localizedDescription)" }
+        }
     }
 
     var downTargets: [MonitorTarget] { targets.filter { status[$0.id]?.up == false } }
@@ -506,6 +503,22 @@ final class MonitorModel: ObservableObject {
             }
         }
     }
+
+    #if os(iOS)
+    /// Проверка, пока программа свёрнута: несколько кругов сразу, чтобы одна потеря не считалась падением.
+    func checkInBackground() async {
+        guard running else { return }
+        for n in 0..<Self.failThreshold {
+            if n > 0 { try? await Task.sleep(for: .seconds(2)) }
+            let list = n == 0 ? targets : targets.filter { status[$0.id]?.lastError != nil }
+            if list.isEmpty { break }
+            await withTaskGroup(of: Void.self) { g in for t in list { g.addTask { await self.probe(t) } } }
+        }
+        settle()
+        lastRound = Date()
+        MonitorHistory.shared.flushAll()
+    }
+    #endif
 
     func stop() {
         task?.cancel()
@@ -648,7 +661,7 @@ struct MonitorView: View {
     var body: some View {
         ToolPage(tool: .monitor, subtitle: "Проверка узлов по расписанию: ping, TCP-порт или HTTP, с уведомлением о падении и восстановлении",
                  report: { model.report }) {
-            HStack {
+            Bar {
                 Picker("", selection: $model.newKind) {
                     ForEach(MonitorTarget.Kind.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -671,7 +684,7 @@ struct MonitorView: View {
                     .frame(width: model.groups.isEmpty ? 100 : 124)
                 Button { model.add() } label: { Label("Добавить", systemImage: "plus") }
             }
-            HStack(spacing: 14) {
+            Bar(spacing: 14) {
                 RunButton(isRunning: model.running, startTitle: "Начать", start: model.start, stop: model.stop)
                 Picker("Интервал", selection: $model.interval) {
                     ForEach(MonitorModel.intervals, id: \.0) { Text($0.1).tag($0.0) }
@@ -692,7 +705,7 @@ struct MonitorView: View {
                 Spacer(minLength: 0)
             }
             if let e = model.error { Text(e).foregroundStyle(.red) }
-            HStack(spacing: 10) {
+            Bar(spacing: 10) {
                 StatCard(title: "Узлов", value: "\(model.targets.count)")
                 StatCard(title: "Доступны", value: "\(model.upCount)", color: .green)
                 StatCard(title: "Недоступны", value: "\(model.downCount)", color: model.downCount > 0 ? .red : .primary)
@@ -814,8 +827,7 @@ struct MonitorView: View {
                         }
                     }
                     Button("Скопировать адрес") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(t.label, forType: .string)
+                        Clipboard.copy(t.label)
                     }
                     Divider()
                     Button("Убрать") { model.remove(t) }
@@ -833,8 +845,13 @@ struct MonitorView: View {
             } message: {
                 Text(model.notice ?? "")
             }
+            #if os(iOS)
+            Text("Проверки идут, пока программа открыта. Свёрнутую программу iPhone будит сам и лишь изредка, поэтому для постоянного наблюдения нужен компьютер. Узел считается упавшим после \(MonitorModel.failThreshold) неудачных проверок подряд.")
+                .font(.caption).foregroundStyle(.secondary)
+            #else
             Text("\(background ? "Мониторинг работает и с закрытым окном: значок в строке меню." : "Мониторинг работает, пока приложение открыто. Чтобы он шёл и с закрытым окном, включите «Работать в фоне» в настройках.") Узел считается упавшим после \(MonitorModel.failThreshold) неудачных проверок подряд. Нажмите на столбик «История», чтобы увидеть графики за 30 дней.")
                 .font(.caption).foregroundStyle(.secondary)
+            #endif
         }
     }
 }
@@ -975,7 +992,7 @@ struct MonitorEditSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 500)
+        .sheetSize(width: 500)
         .onAppear {
             kind = target.kind
             address = target.address
@@ -999,7 +1016,9 @@ struct MonitorSettingsSheet: View {
     @AppStorage(QuietHours.onKey) private var quiet = false
     @AppStorage(QuietHours.fromKey) private var quietFrom = QuietHours.defaultFrom
     @AppStorage(QuietHours.toKey) private var quietTo = QuietHours.defaultTo
+    #if os(macOS)
     @State private var atLogin = Background.atLogin
+    #endif
     @State private var message: String?
 
     var body: some View {
@@ -1016,12 +1035,14 @@ struct MonitorSettingsSheet: View {
                 }
                 .padding(.leading, 20)
             }
+            #if os(macOS)
             row("Работать в фоне", "Окно можно закрыть: проверки продолжатся, а в строке меню останется значок с числом недоступных узлов. Полностью закрыть программу: ⌘Q или «Завершить» в меню значка.", $background)
             row("Запускать при входе в систему", "Без окна, сразу в строку меню.", Binding(get: { atLogin }, set: { on in
                 message = Background.setAtLogin(on)
                 atLogin = Background.atLogin
             }))
             .disabled(!background)
+            #endif
             Divider()
             row("Сообщать в Telegram", "Падения и восстановления пришлёт ваш бот. В Telegram уходят адреса, комментарии и группы узлов.", $telegram.on)
             if telegram.on { telegramFields }
@@ -1032,12 +1053,14 @@ struct MonitorSettingsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .sheetSize(width: 480)
+        #if os(macOS)
         .onChange(of: background) {
             StatusBar.shared.refresh()
             // Без работы в фоне автозапуск только открывал бы окно при каждом входе.
             if !background, atLogin { _ = Background.setAtLogin(false); atLogin = Background.atLogin }
         }
+        #endif
     }
 
     /// Минуты от начала суток как время для DatePicker.
@@ -1078,7 +1101,7 @@ struct MonitorSettingsSheet: View {
                 Button("Отправить проверку") { Task { await telegram.test() } }
                 if telegram.busy { ProgressView().controlSize(.small) }
             }
-            HStack {
+            Bar {
                 Picker("Сводка", selection: $digest.mode) { ForEach(Digest.modes, id: \.0) { Text($0.1).tag($0.0) } }.fixedSize()
                 if digest.mode > 0 {
                     Text("в")
@@ -1157,7 +1180,7 @@ struct MonitorLogSheet: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 820, minHeight: 440)
+        .sheetSize(minWidth: 820, minHeight: 440)
         .confirmationDialog("Очистить журнал падений?", isPresented: $confirmClear) {
             Button("Очистить", role: .destructive) { model.clearLog() }
         } message: {

@@ -68,8 +68,10 @@ final class SecurityModel: ObservableObject {
         guard let rules = SecurityRules.shared else { status = "Не найден файл правил. Переустановите программу"; return }
         running = true; progress = 0; devices = []; notes = []; finished = nil; hidden = false; diff = nil; doneNet = []; doneConfigs = []
         task = Task {
+            #if os(macOS)
             if checkConfigs { await configs(rules) }
-            if checkNet, !Task.isCancelled { await network(rules) }
+            #endif
+            if checkNet || Platform.isPhone, !Task.isCancelled { await network(rules) }
             running = false
             if Task.isCancelled { status = "Остановлено: показано то, что успели проверить" }
             else { finished = Date(); remember(); status = devices.isEmpty ? "" : "Проверено устройств: \(devices.count)" }
@@ -78,6 +80,9 @@ final class SecurityModel: ObservableObject {
 
     func stop() { task?.cancel(); status = "Останавливаю…" }
 
+    nonisolated static func time(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "dd.MM.yyyy HH:mm"; return f.string(from: d) }
+
+    #if os(macOS)
     private func configs(_ rules: SecurityRules) async {
         let w = ConfigWatch.shared
         status = "Проверяю копии конфигураций…"
@@ -91,13 +96,15 @@ final class SecurityModel: ObservableObject {
                 return SecurityConfig.check(k, text, rules)
             }.value
             guard let found else { notes.append("\(d.title): по настройкам не удалось понять тип устройства, правила не применялись"); continue }
-            let day = ConfigView.time(v.date)
+            let day = Self.time(v.date)
             doneConfigs.insert(d.host)
             add(d.host, d.name, found.map { f in var f = f; f.detail = "Копия от \(day), " + f.detail; return f })
         }
         if w.devices.isEmpty { notes.append("Копий конфигураций пока нет. Добавьте роутеры и коммутаторы в «Копии конфигураций», и программа проверит их настройки") }
         else if empty > 0 { notes.append("Устройств без снятых настроек: \(empty). Снимите их в «Копиях конфигураций»") }
     }
+
+    #endif
 
     private func network(_ rules: SecurityRules) async {
         status = "Ищу устройства в сети…"
@@ -125,7 +132,7 @@ final class SecurityModel: ObservableObject {
         let entries = await Task.detached { ARPTable.read() }.value.filter { inside.contains($0.ip) && !own.contains($0.ip) }
         let hosts = LANModel.withoutProxy(entries, gateway: route.gateway).list
         if Task.isCancelled { return }
-        if hosts.isEmpty { notes.append("В сети \(subnet) устройства не найдены. Проверьте доступ программы к локальной сети в настройках macOS"); return }
+        if hosts.isEmpty { notes.append("В сети \(subnet) устройства не найдены. Проверьте доступ программы к локальной сети в настройках \(Platform.system)"); return }
         await withTaskGroup(of: (String, String).self) { g in
             for h in hosts { let l = LANModel.shared.label(h.mac); g.addTask { (h.ip, l ?? LANModel.reverseName(h.ip)) } }
             for await (ip, name) in g where devices.first(where: { $0.host == ip })?.name.isEmpty ?? true { add(ip, name) }
@@ -164,12 +171,12 @@ final class SecurityModel: ObservableObject {
 
     var report: Report {
         guard !devices.isEmpty else { return Report() }
-        var r = Report(finished.map { "Проверено \(ConfigView.time($0))" } ?? "Проверка не закончена")
+        var r = Report(finished.map { "Проверено \(Self.time($0))" } ?? "Проверка не закончена")
         r.metrics([RMetric("Опасно", "\(count(2))", count(2) > 0 ? .bad : .good), RMetric("Внимание", "\(count(1))", count(1) > 0 ? .warn : .good),
                    RMetric("К сведению", "\(count(0))", .muted), RMetric("Устройств", "\(devices.count)")])
         r.notes([(verdict.level == 2 ? .bad : verdict.level == 1 ? .warn : .good, verdict.text)] + notes.map { (.accent, $0) })
         if let x = diff {
-            r.heading("С прошлой проверки", ConfigView.time(x.since))
+            r.heading("С прошлой проверки", Self.time(x.since))
             r.text(Self.summary(x))
             if !x.fixed.isEmpty { r.table(["Исправлено", "Устройство", "Почему так считаем"], x.fixed.map { [RCell($0.title, .good), RCell($0.name.isEmpty ? $0.host : "\($0.name) (\($0.host))"), RCell($0.how)] }) }
         }
@@ -182,7 +189,7 @@ final class SecurityModel: ObservableObject {
         if !clean.isEmpty { r.heading("Без замечаний"); r.text(clean.map { $0.name.isEmpty ? $0.host : "\($0.name) (\($0.host))" }.joined(separator: ", ")) }
         if !muted.isEmpty {
             r.heading("Скрытые замечания")
-            r.table(["Замечание", "Устройство", "Причина", "Скрыто"], muted.map { [RCell($0.rule.title), RCell($0.device.name.isEmpty ? $0.device.host : "\($0.device.name) (\($0.device.host))"), RCell($0.rule.reason.isEmpty ? "не указана" : $0.rule.reason), RCell(ConfigView.time($0.rule.date))] })
+            r.table(["Замечание", "Устройство", "Причина", "Скрыто"], muted.map { [RCell($0.rule.title), RCell($0.device.name.isEmpty ? $0.device.host : "\($0.device.name) (\($0.device.host))"), RCell($0.rule.reason.isEmpty ? "не указана" : $0.rule.reason), RCell(Self.time($0.rule.date))] })
         }
         return r
     }
@@ -197,23 +204,25 @@ struct SecurityView: View {
     @State private var showMuted = false
 
     var body: some View {
-        ToolPage(tool: .security, subtitle: "Опасные службы у устройств сети и ошибки в сохранённых настройках", report: { model.report }) {
-            HStack(spacing: 14) {
+        ToolPage(tool: .security, subtitle: Platform.isPhone ? "Опасные службы у устройств вашей сети" : "Опасные службы у устройств сети и ошибки в сохранённых настройках", report: { model.report }) {
+            Bar(spacing: 14) {
+                #if os(macOS)
                 Toggle("Устройства сети", isOn: $model.checkNet).disabled(model.running)
                 Toggle("Копии конфигураций", isOn: $model.checkConfigs).disabled(model.running)
                 Spacer(minLength: 0)
+                #endif
                 RunButton(isRunning: model.running, startTitle: "Проверить", start: model.start, stop: model.stop)
-                    .disabled(!model.running && !model.checkNet && !model.checkConfigs)
+                    .disabled(!model.running && !model.checkNet && !model.checkConfigs && !Platform.isPhone)
             }
             if model.running { ProgressView(value: model.progress) }
             if !model.status.isEmpty { Text(model.status).font(.callout).foregroundStyle(.secondary) }
             ForEach(model.notes, id: \.self) { Label($0, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary) }
             if model.devices.isEmpty {
                 ContentUnavailableView(model.running ? "Идёт проверка" : model.finished == nil ? "Проверка ещё не запускалась" : "Проверять было нечего", systemImage: "lock.shield",
-                                       description: Text("Программа найдёт в вашей сети Telnet, базы и службы без пароля, стандартные строки SNMP, страницы входа без шифрования, а в снятых настройках роутеров — опасные параметры."))
+                                       description: Text("Программа найдёт в вашей сети Telnet, базы и службы без пароля, стандартные строки SNMP, страницы входа без шифрования\(Platform.isPhone ? "" : ", а в снятых настройках роутеров — опасные параметры")."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HStack(spacing: 10) {
+                Bar(spacing: 10) {
                     StatCard(title: "Опасно", value: "\(model.count(2))", color: model.count(2) > 0 ? .red : .green)
                     StatCard(title: "Внимание", value: "\(model.count(1))", color: model.count(1) > 0 ? .orange : .green)
                     StatCard(title: "К сведению", value: "\(model.count(0))")
@@ -234,7 +243,7 @@ struct SecurityView: View {
                     }
                 }
             }
-            Text("Проверяйте только свою сеть. Пароли не подбираются и настройки не меняются: программа лишь смотрит, какие службы отвечают, и пробует стандартные строки SNMP. Этот Mac не проверяется. Итог последней проверки хранится только на этом Mac, чтобы показать, что изменилось.")
+            Text("Проверяйте только свою сеть. Пароли не подбираются и настройки не меняются: программа лишь смотрит, какие службы отвечают, и пробует стандартные строки SNMP. Само это устройство не проверяется. Итог последней проверки хранится только на нём, чтобы показать, что изменилось.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .alert("Скрыть «\(hiding?.finding.title ?? "")»?", isPresented: Binding(get: { hiding != nil }, set: { if !$0 { hiding = nil } })) {
@@ -246,9 +255,9 @@ struct SecurityView: View {
 
     private func changes(_ x: SecurityHistory.Diff) -> some View {
         Card {
-            HStack {
+            Bar {
                 Text("С прошлой проверки").font(.headline)
-                Text(ConfigView.time(x.since)).font(.callout).foregroundStyle(.secondary)
+                Text(SecurityModel.time(x.since)).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Text(SecurityModel.summary(x)).monospacedDigit()
             }

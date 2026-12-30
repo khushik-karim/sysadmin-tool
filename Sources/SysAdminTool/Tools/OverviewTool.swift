@@ -58,14 +58,14 @@ struct OverviewView: View {
         ToolPage(tool: .overview, subtitle: "Интерфейсы, маршрут по умолчанию, DNS и внешний IP", report: { model.report }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+                    StatGrid(4) {
                         StatCard(title: "Имя хоста", value: model.hostName, icon: "desktopcomputer")
                         StatCard(title: "Локальный IP", value: model.primaryIPv4, icon: "number")
                         StatCard(title: "Шлюз", value: model.gateway ?? "—", icon: "arrow.triangle.branch")
                         StatCard(title: "Интерфейс по умолчанию", value: model.defaultInterface ?? "—", icon: "cable.connector")
                     }
 
-                    HStack(alignment: .top, spacing: 12) {
+                    Columns(alignment: .top, spacing: 12) {
                         Card(title: "Внешний IP") {
                             KVRow(key: "IPv4", value: model.publicIPv4 ?? "не запрошен", keyWidth: 50)
                             KVRow(key: "IPv6", value: model.publicIPv6 ?? "не запрошен", keyWidth: 50)
@@ -86,12 +86,12 @@ struct OverviewView: View {
                             KVRow(key: "Домены поиска", value: model.searchDomains.joined(separator: ", "), keyWidth: 110)
                         }
                         Card(title: "Система") {
-                            KVRow(key: "macOS", value: model.osVersion, mono: false, keyWidth: 60)
-                            KVRow(key: "Аптайм", value: NetInfo.uptime(), mono: false, keyWidth: 60)
+                            KVRow(key: Platform.system, value: model.osVersion, mono: false, keyWidth: 60)
+                            KVRow(key: "Аптайм", value: NetInfo.uptime(), mono: false, keyWidth: 70)
                         }
                     }
 
-                    HStack {
+                    Bar {
                         Text("Сетевые интерфейсы").font(.headline)
                         Spacer()
                         Toggle("Показывать неактивные", isOn: $model.showInactive)

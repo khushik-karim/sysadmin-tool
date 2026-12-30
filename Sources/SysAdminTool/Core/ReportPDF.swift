@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import WebKit
 
@@ -56,3 +57,4 @@ final class HTMLToPDF: NSObject, WKNavigationDelegate {
         Self.jobs.removeAll { $0 === self }
     }
 }
+#endif
