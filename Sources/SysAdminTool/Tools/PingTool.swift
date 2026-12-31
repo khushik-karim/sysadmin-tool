@@ -95,7 +95,7 @@ struct PingView: View {
 
             Card {
                 Chart {
-                    ForEach(model.samples) { s in
+                    ForEach(Platform.isPhone ? Array(model.samples.suffix(200)) : model.samples) { s in
                         if let t = s.time {
                             LineMark(x: .value("Пакет", s.seq), y: .value("мс", t))
                                 .interpolationMethod(.monotone)

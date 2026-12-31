@@ -178,47 +178,53 @@ private struct DetailStack<Content: View>: View {
     }
 }
 
+/// Модели живут на уровне окна, чтобы процессы (ping и т.п.) не прерывались при переключении инструментов.
+/// Каждая создаётся при первом открытии своего инструмента, следит за ней только его страница.
+@MainActor
+private final class ToolModels: ObservableObject {
+    #if os(macOS)
+    lazy var wifi = WiFiModel()
+    lazy var heatmap = HeatmapModel()
+    lazy var interference = InterferenceModel()
+    #endif
+    lazy var overview = OverviewModel()
+    lazy var lan = LANModel.shared
+    lazy var ping = PingModel()
+    lazy var trace = TracerouteModel()
+    lazy var mtr = MTRModel()
+    lazy var snmp = SnmpModel()
+    lazy var ports = PortScanModel()
+    lazy var security = SecurityModel()
+    lazy var dns = DNSModel()
+    lazy var whois = WhoisModel()
+    lazy var http = HTTPModel()
+    lazy var mail = MailModel()
+    lazy var ipcalc = IPCalcModel()
+    lazy var wol = WOLModel()
+    lazy var backup = BackupModel()
+    lazy var converters = ConvertersModel()
+    lazy var discovery = DiscoveryModel()
+    lazy var speedtest = SpeedTestModel()
+    lazy var lanspeed = LanSpeedModel()
+    lazy var dhcp = DhcpModel()
+    lazy var internet = InetModel()
+    lazy var certs = CertsModel.shared
+    lazy var monitor = MonitorModel.shared
+    lazy var dnsbl = DNSBLModel()
+    lazy var propagation = PropagationModel()
+    lazy var netmap = NetMapModel()
+    lazy var zone = ZoneModel()
+}
+
 struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("lastTool") private var lastTool = Tool.overview.rawValue
     @State private var selection: Tool?
     @ObservedObject private var tools = ToolVisibility.shared
 
-    // Модели живут на уровне окна, чтобы процессы (ping и т.п.)
-    // не прерывались при переключении инструментов.
-    @StateObject private var overview = OverviewModel()
-    #if os(macOS)
-    @StateObject private var wifi = WiFiModel()
-    @StateObject private var heatmap = HeatmapModel()
-    @StateObject private var interference = InterferenceModel()
-    #endif
+    /// Окно не следит за самими моделями: иначе каждый ответ ping перерисовывал бы и меню, и страницу.
+    @StateObject private var m = ToolModels()
     @ObservedObject private var updates = Updates.shared
-    @StateObject private var lan = LANModel.shared
-    @StateObject private var ping = PingModel()
-    @StateObject private var trace = TracerouteModel()
-    @StateObject private var mtr = MTRModel()
-    @StateObject private var snmp = SnmpModel()
-    @StateObject private var ports = PortScanModel()
-    @StateObject private var security = SecurityModel()
-    @StateObject private var dns = DNSModel()
-    @StateObject private var whois = WhoisModel()
-    @StateObject private var http = HTTPModel()
-    @StateObject private var mail = MailModel()
-    @StateObject private var ipcalc = IPCalcModel()
-    @StateObject private var wol = WOLModel()
-    @StateObject private var backup = BackupModel()
-    @StateObject private var converters = ConvertersModel()
-    @StateObject private var discovery = DiscoveryModel()
-    @StateObject private var speedtest = SpeedTestModel()
-    @StateObject private var lanspeed = LanSpeedModel()
-    @StateObject private var dhcp = DhcpModel()
-    @StateObject private var internet = InetModel()
-    @StateObject private var certs = CertsModel.shared
-    @StateObject private var monitor = MonitorModel.shared
-    @StateObject private var dnsbl = DNSBLModel()
-    @StateObject private var propagation = PropagationModel()
-    @StateObject private var netmap = NetMapModel()
-    @StateObject private var zone = ZoneModel()
 
     var body: some View {
         NavigationSplitView {
@@ -299,44 +305,44 @@ struct ContentView: View {
         ToolRouter.shared.request = nil
         switch r.action {
         case .ping:
-            ping.stop()
-            ping.host = r.host
+            m.ping.stop()
+            m.ping.host = r.host
             selection = .ping
-            ping.start()
+            m.ping.start()
         case .mtr:
-            if mtr.running { mtr.stop() }
-            mtr.host = r.host
+            if m.mtr.running { m.mtr.stop() }
+            m.mtr.host = r.host
             selection = .mtr
-            mtr.start()
+            m.mtr.start()
         case .snmp:
-            snmp.stop()
-            snmp.host = r.host
+            m.snmp.stop()
+            m.snmp.host = r.host
             selection = .snmp
-            snmp.start()
+            m.snmp.start()
         case .portscan:
-            if ports.running { ports.stop() }
-            ports.host = r.host
+            if m.ports.running { m.ports.stop() }
+            m.ports.host = r.host
             if r.port > 0 {
-                ports.mode = .list
-                ports.list = String(r.port)
+                m.ports.mode = .list
+                m.ports.list = String(r.port)
             }
             selection = .portscan
-            ports.start()
+            m.ports.start()
         case .wake:
-            wol.mac = r.mac
-            if !r.name.isEmpty { wol.name = r.name }
+            m.wol.mac = r.mac
+            if !r.name.isEmpty { m.wol.name = r.name }
             selection = .wol
-            wol.wake(mac: r.mac, broadcast: wol.broadcast, port: wol.port, label: r.name.isEmpty ? r.mac : r.name)
+            m.wol.wake(mac: r.mac, broadcast: m.wol.broadcast, port: m.wol.port, label: r.name.isEmpty ? r.mac : r.name)
         case .monitor:
-            monitor.newKind = .ping
-            monitor.newAddress = r.host
-            monitor.newComment = ""
-            monitor.newGroup = ""
-            monitor.add()
+            m.monitor.newKind = .ping
+            m.monitor.newAddress = r.host
+            m.monitor.newComment = ""
+            m.monitor.newGroup = ""
+            m.monitor.add()
             selection = .monitor
         case .certs:
-            certs.newHost = r.port > 0 && r.port != 443 ? "\(r.host):\(r.port)" : r.host
-            certs.add()
+            m.certs.newHost = r.port > 0 && r.port != 443 ? "\(r.host):\(r.port)" : r.host
+            m.certs.add()
             selection = .certs
         }
     }
@@ -344,42 +350,42 @@ struct ContentView: View {
     @ViewBuilder
     private func detail(for tool: Tool) -> some View {
         switch tool {
-        case .overview: OverviewView(model: overview)
+        case .overview: OverviewView(model: m.overview)
         #if os(macOS)
-        case .wifi: WiFiView(model: wifi)
-        case .heatmap: HeatmapView(model: heatmap)
-        case .interference: InterferenceView(model: interference)
+        case .wifi: WiFiView(model: m.wifi)
+        case .heatmap: HeatmapView(model: m.heatmap)
+        case .interference: InterferenceView(model: m.interference)
         case .configs: ConfigView()
         #else
         case .wifi, .heatmap, .interference, .configs: EmptyView()
         #endif
-        case .lan: LANView(model: lan)
-        case .ping: PingView(model: ping)
-        case .traceroute: TracerouteView(model: trace)
-        case .mtr: MTRView(model: mtr)
-        case .snmp: SnmpView(model: snmp)
-        case .portscan: PortScanView(model: ports)
-        case .security: SecurityView(model: security)
-        case .dns: DNSView(model: dns)
-        case .whois: WhoisView(model: whois)
-        case .http: HTTPView(model: http)
-        case .mail: MailView(model: mail)
-        case .ipcalc: IPCalcView(model: ipcalc)
+        case .lan: LANView(model: m.lan)
+        case .ping: PingView(model: m.ping)
+        case .traceroute: TracerouteView(model: m.trace)
+        case .mtr: MTRView(model: m.mtr)
+        case .snmp: SnmpView(model: m.snmp)
+        case .portscan: PortScanView(model: m.ports)
+        case .security: SecurityView(model: m.security)
+        case .dns: DNSView(model: m.dns)
+        case .whois: WhoisView(model: m.whois)
+        case .http: HTTPView(model: m.http)
+        case .mail: MailView(model: m.mail)
+        case .ipcalc: IPCalcView(model: m.ipcalc)
         case .knowledge: KnowledgeView()
-        case .wol: WOLView(model: wol)
-        case .backup: BackupView(model: backup, lan: lan, wol: wol)
-        case .converters: ConvertersView(model: converters)
-        case .discovery: DiscoveryView(model: discovery)
-        case .speedtest: SpeedTestView(model: speedtest)
-        case .lanspeed: LanSpeedView(model: lanspeed)
-        case .dhcp: DhcpView(model: dhcp)
-        case .internet: InetView(model: internet)
-        case .certs: CertsView(model: certs)
-        case .monitor: MonitorView(model: monitor)
-        case .dnsbl: DNSBLView(model: dnsbl)
-        case .propagation: PropagationView(model: propagation)
-        case .netmap: NetMapView(model: netmap, lan: lan)
-        case .zone: ZoneView(model: zone)
+        case .wol: WOLView(model: m.wol)
+        case .backup: BackupView(model: m.backup, lan: m.lan, wol: m.wol)
+        case .converters: ConvertersView(model: m.converters)
+        case .discovery: DiscoveryView(model: m.discovery)
+        case .speedtest: SpeedTestView(model: m.speedtest)
+        case .lanspeed: LanSpeedView(model: m.lanspeed)
+        case .dhcp: DhcpView(model: m.dhcp)
+        case .internet: InetView(model: m.internet)
+        case .certs: CertsView(model: m.certs)
+        case .monitor: MonitorView(model: m.monitor)
+        case .dnsbl: DNSBLView(model: m.dnsbl)
+        case .propagation: PropagationView(model: m.propagation)
+        case .netmap: NetMapView(model: m.netmap, lan: m.lan)
+        case .zone: ZoneView(model: m.zone)
         }
     }
 }

@@ -26,9 +26,27 @@ struct Bar: Layout {
     var spacing: CGFloat = 10
     init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil) { self.spacing = spacing ?? 10 }
 
-    private struct Item { var i: Int, width: CGFloat, flexible: Bool }
+    struct Item { var i: Int, width: CGFloat, flexible: Bool }
 
-    private func rows(_ v: Subviews, _ width: CGFloat) -> [[Item]] {
+    /// Размеры элементов меряются один раз на раскладку: вложенные строки иначе пересчитывались бы многократно.
+    struct Cache {
+        var sizes: [(ideal: CGFloat, most: CGFloat, least: CGFloat)] = []
+        var width: CGFloat = -1
+        var rows: [[Item]] = [], heights: [CGFloat] = []
+    }
+
+    func makeCache(subviews v: Subviews) -> Cache {
+        Cache(sizes: v.map { ($0.sizeThatFits(.unspecified).width, $0.sizeThatFits(.init(width: 10_000, height: nil)).width, $0.sizeThatFits(.zero).width) })
+    }
+
+    private func fit(_ v: Subviews, _ width: CGFloat, _ c: inout Cache) {
+        guard c.width != width else { return }
+        c.width = width
+        c.rows = rows(c.sizes, width)
+        c.heights = c.rows.map { $0.map { v[$0.i].sizeThatFits(.init(width: $0.width, height: nil)).height }.max() ?? 0 }
+    }
+
+    private func rows(_ sizes: [(ideal: CGFloat, most: CGFloat, least: CGFloat)], _ width: CGFloat) -> [[Item]] {
         var out: [[Item]] = [], row: [Item] = [], used: CGFloat = 0
         func close() {
             guard !row.isEmpty else { return }
@@ -36,8 +54,8 @@ struct Bar: Layout {
             if n > 0 { let extra = max(0, width - used) / CGFloat(n); for k in row.indices where row[k].flexible { row[k].width += extra } }
             out.append(row); row = []; used = 0
         }
-        for i in v.indices {
-            let ideal = v[i].sizeThatFits(.unspecified).width, most = v[i].sizeThatFits(.init(width: 10_000, height: nil)).width, least = v[i].sizeThatFits(.zero).width
+        for (i, size) in sizes.enumerated() {
+            let (ideal, most, least) = size
             let grows = most > ideal + 40
             if grows, least < 12, ideal < 12 { continue }   // Spacer: при переносе он не нужен
             let w = min(width, grows ? max(ideal, least, 104) : ideal)
@@ -49,16 +67,16 @@ struct Bar: Layout {
         return out
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         let width = min(proposal.width ?? 340, 5000)
-        let r = rows(subviews, width).map { $0.map { subviews[$0.i].sizeThatFits(.init(width: $0.width, height: nil)).height }.max() ?? 0 }
-        return CGSize(width: width, height: r.reduce(0, +) + spacing * CGFloat(max(0, r.count - 1)))
+        fit(subviews, width, &cache)
+        return CGSize(width: width, height: cache.heights.reduce(0, +) + spacing * CGFloat(max(0, cache.heights.count - 1)))
     }
 
-    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        fit(subviews, b.width, &cache)
         var y = b.minY
-        for row in rows(subviews, b.width) {
-            let h = row.map { subviews[$0.i].sizeThatFits(.init(width: $0.width, height: nil)).height }.max() ?? 0
+        for (row, h) in zip(cache.rows, cache.heights) {
             var x = b.minX
             for e in row {
                 subviews[e.i].place(at: CGPoint(x: x, y: y + h / 2), anchor: .leading, proposal: .init(width: e.width, height: h))

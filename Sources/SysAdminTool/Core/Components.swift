@@ -54,9 +54,37 @@ struct ConsoleView: View {
     let text: String
     var placeholder = "Здесь появится вывод команды"
 
+    #if os(iOS)
+    /// Вывод блоками по 20 строк: новая строка меняет только последний, остальные телефон заново не раскладывает.
+    private var blocks: [Substring] {
+        var out: [Substring] = [], lines = 0, from = text.startIndex
+        let u = text.utf8
+        for i in u.indices where u[i] == 10 {
+            lines += 1
+            if lines == 20 { out.append(text[from..<i]); from = u.index(after: i); lines = 0 }
+        }
+        if from < text.endIndex { out.append(text[from...]) }
+        return out
+    }
+    #endif
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
+                #if os(iOS)
+                let parts = text.isEmpty ? [Substring(placeholder)] : blocks
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(parts.indices, id: \.self) { i in
+                        Text(parts[i])
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(text.isEmpty ? .secondary : .primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(10)
+                #else
                 VStack(alignment: .leading, spacing: 0) {
                     Text(text.isEmpty ? placeholder : text)
                         .font(.system(size: 12, design: .monospaced))
@@ -66,6 +94,7 @@ struct ConsoleView: View {
                         .padding(10)
                     Color.clear.frame(height: 1).id("bottom")
                 }
+                #endif
             }
             .background(Color(nsColor: .textBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -214,7 +243,22 @@ struct ExportMenu: View {
     let report: () -> Report
 
     var body: some View {
-        Menu {
+        Menu { ExportItems(title: title, report: report) } label: {
+            Label("Экспорт", systemImage: "square.and.arrow.up")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Отчёт с таблицами и графиками: PDF, HTML или текст")
+    }
+}
+
+/// Пункты отдельно от кнопки: отчёт собирается, когда меню открывают, а не при каждом обновлении страницы.
+private struct ExportItems: View {
+    let title: String
+    let report: () -> Report
+
+    var body: some View {
+        Group {
             if report().isEmpty {
                 Text("Отчёт появится после запуска проверки")
             }
@@ -236,12 +280,7 @@ struct ExportMenu: View {
             Button { ReportExporter.save(title: title, report: report(), kind: .text) } label: {
                 Label("Сохранить как текст…", systemImage: "doc.plaintext")
             }
-        } label: {
-            Label("Экспорт", systemImage: "square.and.arrow.up")
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Отчёт с таблицами и графиками: PDF, HTML или текст")
     }
 }
 

@@ -134,7 +134,7 @@ final class SecurityModel: ObservableObject {
         if Task.isCancelled { return }
         if hosts.isEmpty { notes.append("В сети \(subnet) устройства не найдены. Проверьте доступ программы к локальной сети в настройках \(Platform.system)"); return }
         await withTaskGroup(of: (String, String).self) { g in
-            for h in hosts { let l = LANModel.shared.label(h.mac); g.addTask { (h.ip, l ?? LANModel.reverseName(h.ip)) } }
+            for h in hosts { let l = LANModel.shared.label(h.mac); g.addTask { if let l { (h.ip, l) } else { (h.ip, await LANModel.name(h.ip)) } } }
             for await (ip, name) in g where devices.first(where: { $0.host == ip })?.name.isEmpty ?? true { add(ip, name) }
         }
         for h in hosts { if let i = devices.firstIndex(where: { $0.host == h.ip }) { devices[i].mac = h.mac } }

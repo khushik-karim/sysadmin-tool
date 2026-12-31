@@ -128,7 +128,7 @@ final class LANModel: ObservableObject {
     func absorb(_ list: [ARPTable.Entry], mark: Bool) async -> [KnownDevice] {
         let unknown = list.filter { Self.validMAC($0.mac) && history[$0.mac] == nil }
         let names = await withTaskGroup(of: (String, String).self) { g in
-            for e in unknown { g.addTask { (e.mac, Self.reverseName(e.ip)) } }
+            for e in unknown { g.addTask { (e.mac, await Self.name(e.ip)) } }
             var r: [String: String] = [:]
             for await (mac, name) in g { r[mac] = name }
             return r
@@ -296,12 +296,17 @@ final class LANModel: ObservableObject {
         let ips = hosts.filter { $0.hostname.isEmpty }.map(\.ip)
         await withTaskGroup(of: (String, String).self) { group in
             for ip in ips {
-                group.addTask { (ip, LANModel.reverseName(ip)) }
+                group.addTask { (ip, await LANModel.name(ip)) }
             }
             for await (ip, name) in group where !name.isEmpty {
                 if let i = hosts.firstIndex(where: { $0.ip == ip }) { hosts[i].hostname = name }
             }
         }
+    }
+
+    /// Ответа DNS ждут отдельные потоки: на телефоне общих всего несколько, и без имён в сети программа бы замирала.
+    nonisolated static func name(_ ip: String) async -> String {
+        await withCheckedContinuation { c in DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: reverseName(ip)) } }
     }
 
     nonisolated static func reverseName(_ ip: String) -> String {

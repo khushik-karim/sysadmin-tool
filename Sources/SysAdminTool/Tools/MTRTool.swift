@@ -324,7 +324,7 @@ final class MTRModel: ObservableObject {
         for ip in s.hops.compactMap(\.ip) where names[ip] == nil && !resolving.contains(ip) {
             resolving.insert(ip)
             Task.detached {
-                let n = LANModel.reverseName(ip)
+                let n = await LANModel.name(ip)
                 await MainActor.run {
                     self.names[ip] = n
                     if let i = self.hops.firstIndex(where: { $0.ip == ip }) { self.hops[i].name = n }
