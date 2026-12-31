@@ -69,7 +69,7 @@ enum DeviceClassifier {
     /// Тип и причина, по которой он выбран.
     static func classify(_ d: Input) -> (DeviceKind, String) {
         if d.isGateway { return (.router, "шлюз по умолчанию") }
-        if d.isSelf { return (.computer, "этот компьютер") }
+        if d.isSelf { return Platform.isPhone ? (.phone, "это устройство") : (.computer, "этот компьютер") }
 
         let p = d.ports
         if !p.isDisjoint(with: [9100, 631]) { return (.printer, "порт печати \(p.contains(9100) ? 9100 : 631)") }

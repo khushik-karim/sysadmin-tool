@@ -154,6 +154,41 @@
 
 <img src="docs/screenshots/mac-report.png" width="450" alt="PDF-отчёт Ping: карточки с итогами, график задержки и выводы">
 
+### iPhone
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/ios-home.png" width="260" alt="Список инструментов на iPhone"></td>
+    <td><img src="docs/screenshots/ios-lan.png" width="260" alt="Сканер LAN: найденные устройства карточками"></td>
+    <td><img src="docs/screenshots/ios-netmap.png" width="260" alt="Карта сети: роутер и устройства по типам"></td>
+  </tr>
+  <tr>
+    <td align="center">Список инструментов</td>
+    <td align="center">Сканер LAN</td>
+    <td align="center">Карта сети</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ios-ping.png" width="260" alt="Ping с графиком задержки"></td>
+    <td><img src="docs/screenshots/ios-monitor.png" width="260" alt="Мониторинг: узлы по группам, одна камера недоступна"></td>
+    <td><img src="docs/screenshots/ios-http.png" width="260" alt="HTTP / SSL: код ответа, тайминги и сертификаты сайта"></td>
+  </tr>
+  <tr>
+    <td align="center">Ping</td>
+    <td align="center">Мониторинг</td>
+    <td align="center">HTTP / SSL</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ios-mail.png" width="260" alt="Проверка почты: MX, SPF, DKIM и DMARC домена gmail.com"></td>
+    <td><img src="docs/screenshots/ios-ipcalc.png" width="260" alt="IP калькулятор: подсеть и двоичное представление"></td>
+    <td><img src="docs/screenshots/ios-knowledge.png" width="260" alt="База знаний: обжим витой пары с рисунком"></td>
+  </tr>
+  <tr>
+    <td align="center">Проверка почты</td>
+    <td align="center">IP калькулятор</td>
+    <td align="center">База знаний</td>
+  </tr>
+</table>
+
 ### Android
 
 <table>
