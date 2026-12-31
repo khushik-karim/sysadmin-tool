@@ -27,7 +27,7 @@ enum LanSpeed {
     }
 
 #if os(iOS)
-    static var deviceName: String { clean(Optional("iPhone") ?? "Mac") }
+    static var deviceName: String { Platform.deviceWord }
 #else
     static var deviceName: String { clean(Host.current().localizedName ?? "Mac") }
 #endif

@@ -388,7 +388,7 @@ struct LANView: View {
     @ObservedObject private var watch = LanWatch.shared
 
     var body: some View {
-        ToolPage(tool: .lan, subtitle: Platform.isPhone ? "Поиск устройств в локальной сети. iPhone не показывает программам MAC-адреса, поэтому производителя и новые устройства узнать нельзя" : "Поиск устройств в локальной сети (ARP-sweep + ARP-таблица)", report: { model.report }) {
+        ToolPage(tool: .lan, subtitle: Platform.isPhone ? "Поиск устройств в локальной сети. \(Platform.deviceWord) не показывает программам MAC-адреса, поэтому производителя и новые устройства узнать нельзя" : "Поиск устройств в локальной сети (ARP-sweep + ARP-таблица)", report: { model.report }) {
             Bar(spacing: 10) {
                 Text("Подсеть:")
                 TextField("192.168.1.0/24", text: $model.subnet)

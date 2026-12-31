@@ -15,18 +15,39 @@ struct KnowledgeView: View {
     @State private var opened: String?
 
     var body: some View {
+        if Platform.isPad {
+            GeometryReader { g in
+                if g.size.width >= 760 {
+                    HStack(spacing: 0) {
+                        contents(split: true).frame(width: 330)
+                        Divider()
+                        if let article { page(article).padding(.leading, 20).padding(.top, 8) }
+                    }
+                    .toolbar { ExportMenu(title: Tool.knowledge.title, report: { report }) }
+                } else { contents(split: false) }
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
+        } else { contents(split: false) }
+    }
+
+    private func row(_ id: String, _ title: String, _ note: String, _ split: Bool) -> some View {
+        Button { if split { last = id } else { opened = id } } label: { VStack(alignment: .leading, spacing: 2) { Text(title).foregroundStyle(Color.primary); Text(note).font(.caption).foregroundStyle(Color.secondary).lineLimit(2) } }
+            .listRowBackground(split && article?.id == id ? Color.accentColor.opacity(0.18) : nil)
+    }
+
+    private func contents(split: Bool) -> some View {
         List {
             if let base {
                 if words.isEmpty {
                     ForEach(base.sections) { s in
                         Section(s.title) { ForEach(s.articles) { a in
-                            Button { opened = a.id } label: { VStack(alignment: .leading, spacing: 2) { Text(a.title).foregroundStyle(Color.primary); Text(a.summary).font(.caption).foregroundStyle(Color.secondary).lineLimit(2) } }
+                            row(a.id, a.title, a.summary, split)
                         } }
                     }
                 } else {
                     let hits = base.find(query)
                     ForEach(hits) { h in
-                        Button { opened = h.id } label: { VStack(alignment: .leading, spacing: 2) { Text(h.article.title).foregroundStyle(Color.primary); Text(h.place).font(.caption).foregroundStyle(Color.secondary).lineLimit(2) } }
+                        row(h.id, h.article.title, h.place, split)
                     }
                     if hits.isEmpty { ContentUnavailableView("Ничего не найдено", systemImage: "magnifyingglass", description: Text("Попробуйте одно слово или номер: vlan, 443, poe.")) }
                 }
@@ -34,6 +55,7 @@ struct KnowledgeView: View {
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "3389, dfs, 568b, mtu…")
         .autocorrectionDisabled().textInputAutocapitalization(.never)
+        .onChange(of: query) { if split, let first = base?.find(query).first { last = first.id } }
         .navigationDestination(item: $opened) { id in
             if let a = base?.articles.first(where: { $0.id == id }) { page(a).padding(.leading, 16).navigationTitle("Статья").navigationBarTitleDisplayMode(.inline)
                 .onAppear { last = a.id }
@@ -136,7 +158,7 @@ struct KnowledgeView: View {
             }
         }
         if let head = b.head, let rows = b.rows {
-            let w = Knowledge.widths(b, total: width, char: 8.2, cap: Platform.isPhone ? 24 : 38, scroll: Platform.isPhone)
+            let w = Knowledge.widths(b, total: width, char: 8.2, cap: Platform.isPhone && !Platform.isPad ? 24 : 38, scroll: Platform.isPhone)
             VStack(alignment: .leading, spacing: 0) {
                 line(head, w).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(rows.indices, id: \.self) { n in

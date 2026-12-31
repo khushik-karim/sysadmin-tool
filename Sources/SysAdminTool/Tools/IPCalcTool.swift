@@ -322,7 +322,7 @@ private struct BinaryRow: View {
 
     var body: some View {
         HStack {
-            Text(label).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
+            Text(label).foregroundStyle(.secondary).frame(width: Platform.isPad ? 90 : 72, alignment: .leading)
             Text(attributed).font(.system(size: 12, design: .monospaced)).fixedSize().textSelection(.enabled)
         }
     }

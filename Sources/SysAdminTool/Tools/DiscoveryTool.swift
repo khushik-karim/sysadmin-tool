@@ -321,7 +321,7 @@ struct DiscoveryView: View {
                 StatCard(title: "Bonjour", value: "\(model.services.filter { $0.source == .bonjour }.count)", icon: "bonjour")
                 StatCard(title: "UPnP", value: "\(model.services.filter { $0.source == .ssdp }.count)", icon: "tv")
             }
-            if Platform.isPhone { Text("На iPhone поиск UPnP может ничего не найти: Apple не даёт программам рассылать запросы всей сети. Bonjour работает.").font(.caption).foregroundStyle(.secondary) }
+            if Platform.isPhone { Text("На \(Platform.deviceWord) поиск UPnP может ничего не найти: Apple не даёт программам рассылать запросы всей сети. Bonjour работает.").font(.caption).foregroundStyle(.secondary) }
             Table(model.visible, sortOrder: $model.sortOrder) {
                 TableColumn("Имя", value: \.name) { s in
                     Text(s.name).lineLimit(1).help(s.name).textSelection(.enabled)

@@ -235,7 +235,7 @@ struct ContentView: View {
                     if !list.isEmpty {
                         Section(section) {
                             ForEach(list) { tool in
-                                Label(tool.title, systemImage: tool.icon).tag(tool)
+                                Label { Text(tool.title).lineLimit(Platform.isPad ? 1 : nil).minimumScaleFactor(Platform.isPad ? 0.8 : 1) } icon: { Image(systemName: tool.icon) }.tag(tool)
                             }
                         }
                     }
@@ -268,7 +268,7 @@ struct ContentView: View {
                 }
                 .background(.bar)
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+            .navigationSplitViewColumnWidth(min: Platform.isPad ? 250 : 200, ideal: Platform.isPad ? 290 : 220, max: Platform.isPad ? 320 : 280)
         } detail: {
             DetailStack {
             detail(for: selection ?? .overview)

@@ -141,7 +141,7 @@ struct BackupView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     saveCard
                     restoreCard
-                    Text("Файл подходит для macOS, Windows, Android и iPhone. Токен Telegram в него не попадает: на новом устройстве введите его заново. Журнал падений и история проверок тоже остаются здесь. В файле есть адреса, имена и MAC-адреса вашей сети, храните его как рабочий документ.")
+                    Text("Файл подходит для macOS, Windows, Android, iPhone и iPad. Токен Telegram в него не попадает: на новом устройстве введите его заново. Журнал падений и история проверок тоже остаются здесь. В файле есть адреса, имена и MAC-адреса вашей сети, храните его как рабочий документ.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

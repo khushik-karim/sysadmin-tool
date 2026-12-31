@@ -33,7 +33,7 @@ final class NativeTools: @unchecked Sendable {
         case "curl": return httpGet(args.last ?? "")
         case "networksetup": emit("Hardware Port: Wi-Fi\nDevice: en0\n\nHardware Port: Сотовая сеть\nDevice: pdp_ip0\n"); return 0
         case "ifconfig", "arp": return 0
-        default: emit("Команда \(name) недоступна на iPhone\n"); return 127
+        default: emit("Команда \(name) недоступна на \(Platform.deviceWord)\n"); return 127
         }
     }
 

@@ -95,7 +95,7 @@ struct OverviewView: View {
                         Text("Сетевые интерфейсы").font(.headline)
                         Spacer()
                         Toggle("Показывать неактивные", isOn: $model.showInactive)
-                            .toggleStyle(.switch).controlSize(.small)
+                            .toggleStyle(.switch).controlSize(.small).fixedSize(horizontal: Platform.isPad, vertical: false)
                         Button {
                             Task { await model.refresh() }
                         } label: {

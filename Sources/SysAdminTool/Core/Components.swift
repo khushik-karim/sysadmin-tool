@@ -10,13 +10,23 @@ struct ToolPage<Content: View>: View {
 
     #if os(iOS)
     var body: some View {
+        if Platform.isPad {
+            GeometryReader { g in page(limit: 1180).environment(\.pageWidth, min(g.size.width, 1180) - 40).toggleStyle(NearToggle()) }
+                .background(Color(nsColor: .windowBackgroundColor))
+                .focusedSceneValue(\.toolReport, report.map { ToolReport(title: tool.title, make: $0) })
+        } else {
+            page(limit: 760)
+        }
+    }
+
+    private func page(limit: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(subtitle).font(.callout).foregroundStyle(.secondary)
                 content
             }
-            .padding(16)
-            .frame(maxWidth: 760, alignment: .topLeading)
+            .padding(Platform.isPad ? 20 : 16)
+            .frame(maxWidth: limit, alignment: .topLeading)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.immediately)
@@ -199,7 +209,7 @@ struct KVRow: View {
         HStack(alignment: .firstTextBaseline) {
             Text(key)
                 .foregroundStyle(.secondary)
-                .frame(width: Platform.isPhone ? min(keyWidth, 125) : keyWidth, alignment: .leading)
+                .frame(width: Platform.isPhone ? Platform.isPad ? keyWidth * 1.15 : min(keyWidth, 125) : keyWidth, alignment: .leading)
             Text(value.isEmpty ? "—" : value)
                 .font(mono ? .system(.body, design: .monospaced) : .body)
                 .textSelection(.enabled)
@@ -305,8 +315,10 @@ struct ReportCommands: Commands {
     var body: some Commands {
         CommandMenu("Отчёт") {
             Group {
+                #if os(macOS)
                 Button("Открыть в браузере") { current.map { ReportExporter.open(title: $0.title, report: $0.make()) } }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
+                #endif
                 Button("Скопировать текстом") { current.map { Clipboard.copy(ReportExporter.text(title: $0.title, report: $0.make())) } }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
                 Divider()

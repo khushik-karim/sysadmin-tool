@@ -20,6 +20,7 @@ struct SysAdminToolApp: App {
 
     var body: some Scene {
         WindowGroup { ContentView() }
+            .commands { ReportCommands() }   // меню и сочетания для клавиатуры iPad
             .onChange(of: phase) { if phase == .background { MonitorHistory.shared.flushAll(); MonitorRefresh.schedule() } }
             .backgroundTask(.appRefresh(MonitorRefresh.id)) { await MonitorRefresh.run() }
     }

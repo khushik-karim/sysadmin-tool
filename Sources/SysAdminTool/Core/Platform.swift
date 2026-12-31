@@ -50,6 +50,8 @@ import UIKit
 enum Platform {
     #if os(macOS)
     nonisolated static let isPhone = false
+    nonisolated static let isPad = false
+    nonisolated static let deviceWord = "Mac"
     nonisolated static let system = "macOS"
     nonisolated static let thisDevice = "этот Mac"
     /// Как открыть меню действий у строки списка.
@@ -75,9 +77,16 @@ enum Platform {
         done(Result { try write(url); return url.lastPathComponent })
     }
     #else
+    /// iPhone и iPad: ограничения iOS у них одни.
     nonisolated static let isPhone = true
+    nonisolated static let isPad: Bool = {
+        var u = utsname(); uname(&u)
+        let model = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return (ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? model).hasPrefix("iPad")
+    }()
+    nonisolated static let deviceWord = isPad ? "iPad" : "iPhone"
     nonisolated static let system = "iOS"
-    nonisolated static let thisDevice = "этот iPhone"
+    nonisolated static let thisDevice = "этот \(deviceWord)"
     nonisolated static let menuHint = "Кнопка «…» — действия"
 
     static func open(_ url: URL) { UIApplication.shared.open(url) }
