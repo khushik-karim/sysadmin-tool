@@ -189,6 +189,35 @@
   </tr>
 </table>
 
+### iPad
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/ipad-lan.png" width="420" alt="Сканер LAN: найденные устройства таблицей (iPad)"></td>
+    <td><img src="docs/screenshots/ipad-monitor.png" width="420" alt="Мониторинг: узлы по группам, одна камера недоступна (iPad)"></td>
+  </tr>
+  <tr>
+    <td align="center">Сканер LAN</td>
+    <td align="center">Мониторинг</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ipad-netmap.png" width="420" alt="Карта сети: роутер и устройства по типам (iPad)"></td>
+    <td><img src="docs/screenshots/ipad-ping.png" width="420" alt="Ping с графиком задержки (iPad)"></td>
+  </tr>
+  <tr>
+    <td align="center">Карта сети</td>
+    <td align="center">Ping</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/ipad-knowledge.png" width="420" alt="База знаний: список тем и статья рядом (iPad)"></td>
+    <td><img src="docs/screenshots/ipad-ipcalc.png" width="420" alt="IP калькулятор: подсеть и двоичное представление (iPad)"></td>
+  </tr>
+  <tr>
+    <td align="center">База знаний</td>
+    <td align="center">IP калькулятор</td>
+  </tr>
+</table>
+
 ### Android
 
 <table>
@@ -532,7 +561,7 @@ ARCHS=arm64 ./build.sh
 
 С бесплатным Apple ID программа работает 7 дней, потом нажмите ⌘R ещё раз. Настройки и списки при этом сохраняются. Xcode записывает номер вашей команды в файл проекта: не отправляйте это изменение в общий репозиторий.
 
-### iPad
+### Установка и отличия на iPad
 
 Та же программа с раскладкой для большого экрана, iPadOS 17+. Ставится так же: в шаге 5 подключите iPad.
 
