@@ -14,13 +14,22 @@ namespace SysAdminTool.Core;
 /// </summary>
 public static class Telegram
 {
-    public sealed class Item { public string Text = ""; public DateTime Date; }
+    public sealed class Item { public string Text = ""; public DateTime Date;
+        /// <summary>Не ждать конца тихих часов.</summary>
+        public bool Urgent;
+        /// <summary>Не раньше этого времени: часы из правила узла.</summary>
+        public DateTime? After;
+        internal bool Ready(DateTime now, bool quiet) => (After ?? now) <= now && (!quiet || Urgent);
+        internal bool Expired(DateTime now) => (now - (After > Date ? After.Value : Date)).TotalHours > 24;
+    }
     sealed record Failure(string Text, double? RetryAfter = null, string? NewChat = null);
 
     static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(20) };
     static List<Item>? _queue;
     static List<Item> Queue => _queue ??= Prefs.List<Item>("telegram.queue");
     static CancellationTokenSource? _worker;
+    /// <summary>Отправлять пока нечего: ждём нужных часов.</summary>
+    static bool _idle;
     static string? _token;
 
     /// <summary>Изменилось состояние (для окна настроек).</summary>
@@ -52,25 +61,28 @@ public static class Telegram
 
     static string Time(DateTime d) => d.ToString("dd.MM HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
-    public static void Down(MonitorTool.Outage o, string? group, int behind) =>
-        Send(Head("🔴 Недоступен", o, group) + $"\nПричина: {o.Reason}\nНачало: {Time(o.Start)}" + (behind > 0 ? $"\nЗа ним недоступны ещё узлы: {behind}" : ""));
+    public static void Down(MonitorTool.Outage o, string? group, int behind, AlertRule rule) =>
+        Send(Head("🔴 Недоступен", o, group) + $"\nПричина: {o.Reason}\nНачало: {Time(o.Start)}" + (behind > 0 ? $"\nЗа ним недоступны ещё узлы: {behind}" : ""), rule);
 
-    public static void Up(MonitorTool.Outage o, string? group) =>
-        Send(Head("🟢 Снова доступен", o, group) + $"\nНе работал: {o.DurationText} ({Time(o.Start)} – {Time(o.End ?? DateTime.Now)})");
+    public static void Up(MonitorTool.Outage o, string? group, AlertRule rule) =>
+        Send(Head("🟢 Снова доступен", o, group) + $"\nНе работал: {o.DurationText} ({Time(o.Start)} – {Time(o.End ?? DateTime.Now)})", rule);
 
     /// <summary>Готовый текст: скорость LAN до агента упала или восстановилась.</summary>
-    public static void Note(string text) => Send(text);
+    public static void Note(string text, AlertRule? rule = null) => Send(text, rule);
 
     static string Head(string title, MonitorTool.Outage o, string? group) =>
         $"{title}: {o.Label}" + (o.Comment is { } c ? $"\nКомментарий: {c}" : "") + (group is { } g ? $"\nГруппа: {g}" : "");
 
     // ---------- Очередь ----------
 
-    static void Send(string text)
+    static void Send(string text, AlertRule? rule = null)
     {
+        if (rule is { ToTelegram: false }) return;
         if (!On || !TokenOk || !ChatOk) return;
-        Queue.Add(new Item { Text = text.Length > 3400 ? text[..3400] : text, Date = DateTime.Now });
+        Queue.Add(new Item { Text = text.Length > 3400 ? text[..3400] : text, Date = DateTime.Now, Urgent = rule?.Always == true, After = rule?.NextOpen(DateTime.Now) });
         SaveQueue();
+        // Очередь могла ждать конца тихих часов, а это сообщение не ждёт.
+        if (rule?.Always == true && _idle) { _worker?.Cancel(); _worker = null; }
         Resume();
     }
 
@@ -91,29 +103,34 @@ public static class Telegram
         var cts = _worker = new CancellationTokenSource();
         // Небольшая пауза собирает падения одной проверки в одно сообщение.
         double wait = 3, backoff = 15;
+        _idle = false;
         while (Queue.Count > 0)
         {
             try { await Task.Delay(TimeSpan.FromSeconds(wait), cts.Token); } catch (OperationCanceledException) { return; }
-            if (QuietHours.Active) { wait = 30; continue; }
-            Queue.RemoveAll(q => (DateTime.Now - q.Date).TotalHours > 24);
+            var now = DateTime.Now;
+            Queue.RemoveAll(q => q.Expired(now));
             if (Queue.Count > 200) Queue.RemoveRange(0, Queue.Count - 200);
-            int n = 0, length = 0;
-            foreach (var q in Queue)
+            if (Queue.Count == 0) break;
+            var pick = new List<Item>();
+            var length = 0;
+            var quiet = QuietHours.Active;
+            foreach (var q in Queue.Where(q => q.Ready(now, quiet)))
             {
                 length += q.Text.Length + 2;
-                if (n > 0 && length > 3500) break;
-                n++;
+                if (pick.Count > 0 && length > 3500) break;
+                pick.Add(q);
             }
-            if (n == 0) break;
+            _idle = pick.Count == 0;
+            if (_idle) { wait = 30; continue; }
             var (_, f) = await Call("sendMessage", new JsonObject
             {
-                ["chat_id"] = Chat, ["text"] = string.Join("\n\n", Queue.Take(n).Select(q => q.Text)),
+                ["chat_id"] = Chat, ["text"] = string.Join("\n\n", pick.Select(q => q.Text)),
                 ["link_preview_options"] = new JsonObject { ["is_disabled"] = true },
             });
             if (cts.IsCancellationRequested) return;
             if (f == null)
             {
-                Queue.RemoveRange(0, n);
+                Queue.RemoveAll(pick.Contains);
                 SaveQueue();
                 Show($"Последнее сообщение доставлено в {Time(DateTime.Now)}", false);
                 wait = 1.5; backoff = 15;

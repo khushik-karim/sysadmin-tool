@@ -113,6 +113,31 @@ public static class LanAgents
         return null;
     }
 
+    public const string NeedCode = "Нет кода доступа: нажмите «…», «Изменить…» и введите код, который показал агент";
+
+    /// <summary>Агенты из резервной копии. Без кода агент добавляется, но мерить не сможет, пока код не введут.</summary>
+    public static string Merge(List<Backup.Agent> list)
+    {
+        int added = 0, updated = 0, same = 0, bare = 0;
+        var touched = new List<Agent>();
+        foreach (var n in list)
+        {
+            var old = Find(n.Host);
+            var a = old ?? new Agent { Host = n.Host, Auto = n.Auto };
+            var was = (a.Name, a.Code);
+            if (n.Name.Length > 0) a.Name = n.Name;
+            if (n.Code != null) a.Code = n.Code;
+            if (string.IsNullOrEmpty(a.Code)) bare++;
+            if (old == null) { List.Add(a); added++; }
+            else if (was == (a.Name, a.Code)) { same++; continue; }
+            else updated++;
+            touched.Add(a);
+        }
+        Store(); Changed?.Invoke();
+        _ = CheckLinks(touched);
+        return Backup.Summary(added, updated, same) + (bare > 0 ? $", введите код: {bare}" : "");
+    }
+
     public static void Remove(Agent a)
     {
         List.Remove(a); History.Remove(a.Id); Links.Remove(a.Id);
@@ -161,6 +186,7 @@ public static class LanAgents
         {
             if (Split(a.Host) is not { } h) return;
             var code = a.Code;
+            if (string.IsNullOrEmpty(code)) { Links[a.Id] = NeedCode; return; }
             var link = await Task.Run(() =>
             {
                 try { new LanSpeedClient(CancellationToken.None, code).Probe(h.Host, h.Port); return ""; } catch (LanSpeedException e) { return Link(e.Message); }
@@ -182,7 +208,7 @@ public static class LanAgents
             foreach (var a in list)
             {
                 if (cts.IsCancellationRequested) break;
-                if (!List.Contains(a)) continue;
+                if (!List.Contains(a) || string.IsNullOrEmpty(a.Code)) continue;
                 Current = a.Id; Live = null; Changed?.Invoke();
                 var p = await One(a, cts);
                 // Другой компьютер мог мерить в то же время.
@@ -250,7 +276,7 @@ public static class LanAgents
     {
         while (true)
         {
-            var list = List.Where(a => a.Auto).ToList();
+            var list = List.Where(a => a.Auto && !string.IsNullOrEmpty(a.Code)).ToList();
             if (Every > 0 && list.Count > 0 && !Busy && !Manual && Now - Prefs.Long("lanagents.lastRun") >= Every * 3600L)
             {
                 Prefs.SetLong("lanagents.lastRun", Now);

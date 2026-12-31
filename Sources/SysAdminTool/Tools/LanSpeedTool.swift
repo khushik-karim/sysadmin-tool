@@ -37,7 +37,7 @@ final class LanSpeedModel: ObservableObject {
         if let a = LanAgents.shared.find(host: host) { code = a.code }
     }
 
-    static func split(_ s: String) -> (String, Int)? {
+    nonisolated static func split(_ s: String) -> (String, Int)? {
         let p = s.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
         guard let f = p.first, let h = Validator.host(String(f)), p.count <= 2 else { return nil }
         if p.count == 1 { return (h, LanSpeed.port) }

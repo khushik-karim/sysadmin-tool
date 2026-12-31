@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 final class BackupModel: ObservableObject {
     enum Section: String, CaseIterable, Identifiable {
         case nodes = "Узлы мониторинга", devices = "Устройства сети", certs = "Сроки сертификатов"
+        case plan = "План IP-адресов", agents = "Агенты «Скорости LAN»"
         case wake = "Wake-on-LAN", settings = "Настройки мониторинга"
         var id: String { rawValue }
     }
@@ -17,6 +18,8 @@ final class BackupModel: ObservableObject {
     @Published var results: [(section: Section, text: String)] = []
     @Published var saved: Message?
     @Published var loadError: String?
+    /// Сохранять коды доступа агентов. Не запоминается: каждый раз это решают заново.
+    @Published var withCodes = false
 
     // MARK: Сохранение
 
@@ -25,11 +28,15 @@ final class BackupModel: ObservableObject {
         var b = Backup()
         b.nodes = m.sections.flatMap(\.items).map {
             .init(kind: $0.kind, address: $0.address, port: $0.port, comment: $0.comment, group: $0.group,
-                  parent: m.parent(of: $0)?.label, paused: $0.pausedUntil == .distantFuture)
+                  parent: m.parent(of: $0)?.label, paused: $0.pausedUntil == .distantFuture, rule: $0.rule)
         }
         b.devices = lan.history.values.map {
             .init(mac: Backup.mac($0.mac) ?? $0.mac, ip: $0.ip, name: $0.name, label: $0.label, note: $0.note, kind: $0.kind, first: $0.firstSeen, last: $0.lastSeen)
         }
+        b.rules = m.rules
+        b.plan = Array(IPPlan.shared.entries.values)
+        b.pools = IPPlan.shared.pools
+        b.agents = LanAgents.shared.agents.map { .init(host: $0.host, name: $0.name, auto: $0.auto, code: withCodes && !$0.code.isEmpty ? $0.code : nil) }
         b.certs = CertsModel.shared.targets
         b.wake = wol.devices.map { .init(name: $0.name, mac: $0.mac, target: $0.broadcast, port: Int($0.port)) }
         b.settings = .init(interval: Int(m.interval), notify: m.notify, quiet: d.bool(forKey: QuietHours.onKey),
@@ -40,7 +47,13 @@ final class BackupModel: ObservableObject {
 
     static func summary(_ b: Backup, _ s: Section) -> String {
         switch s {
-        case .nodes: return "\(b.nodes.count)"
+        case .nodes:
+            let r = b.rules.count + b.nodes.filter { $0.rule != nil }.count
+            return "\(b.nodes.count)" + (r > 0 ? ", правил уведомлений \(r)" : "")
+        case .plan:
+            let r = b.plan.filter(\.reserved).count
+            return "\(b.plan.count)" + (r > 0 ? ", закреплено \(r)" : "")
+        case .agents: return b.agents.isEmpty ? "0" : "\(b.agents.count)" + (b.agents.contains { $0.code != nil } ? ", с кодами" : ", без кодов")
         case .devices:
             let named = b.devices.filter { $0.label != nil || $0.note != nil || $0.kind != nil }.count
             return "\(b.devices.count)" + (named > 0 ? ", подписано \(named)" : "")
@@ -52,7 +65,9 @@ final class BackupModel: ObservableObject {
 
     static func has(_ b: Backup, _ s: Section) -> Bool {
         switch s {
-        case .nodes: !b.nodes.isEmpty || !b.nodeErrors.isEmpty
+        case .nodes: !b.nodes.isEmpty || !b.nodeErrors.isEmpty || !b.rules.isEmpty
+        case .plan: !b.plan.isEmpty || !b.pools.isEmpty
+        case .agents: !b.agents.isEmpty
         case .devices: !b.devices.isEmpty
         case .certs: !b.certs.isEmpty
         case .wake: !b.wake.isEmpty
@@ -104,7 +119,11 @@ final class BackupModel: ObservableObject {
         var out: [(Section, String)] = []
         for s in Section.allCases where picked.contains(s) {
             switch s {
-            case .nodes: out.append((s, MonitorModel.shared.merge(.init(rows: b.nodes, errors: b.nodeErrors), restoring: true)))
+            case .nodes:
+                out.append((s, b.nodes.isEmpty && b.nodeErrors.isEmpty ? "Правила применены" : MonitorModel.shared.merge(.init(rows: b.nodes, errors: b.nodeErrors), restoring: true)))
+                MonitorModel.shared.mergeRules(b.rules)
+            case .plan: out.append((s, IPPlan.shared.merge(b.plan, b.pools)))
+            case .agents: out.append((s, LanAgents.shared.merge(b.agents)))
             case .devices: out.append((s, lan.merge(b.devices)))
             case .certs: out.append((s, CertsModel.shared.merge(b.certs)))
             case .wake: out.append((s, wol.merge(b.wake)))
@@ -134,6 +153,8 @@ struct BackupView: View {
     @ObservedObject var wol: WOLModel
     @ObservedObject private var monitor = MonitorModel.shared
     @ObservedObject private var certs = CertsModel.shared
+    @ObservedObject private var agents = LanAgents.shared
+    @ObservedObject private var plan = IPPlan.shared
 
     var body: some View {
         ToolPage(tool: .backup, subtitle: "Перенос узлов, имён и списков на другой компьютер или телефон одним файлом") {
@@ -141,7 +162,7 @@ struct BackupView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     saveCard
                     restoreCard
-                    Text("Файл подходит для macOS, Windows, Android, iPhone и iPad. Токен Telegram в него не попадает: на новом устройстве введите его заново. Журнал падений и история проверок тоже остаются здесь. В файле есть адреса, имена и MAC-адреса вашей сети, храните его как рабочий документ.")
+                    Text("Файл подходит для macOS, Windows, Android, iPhone и iPad. Токен Telegram в него не попадает: на новом устройстве введите его заново. Коды агентов попадают, только если отметить это при сохранении. Журнал падений и история проверок тоже остаются здесь. В файле есть адреса, имена и MAC-адреса вашей сети, храните его как рабочий документ.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -154,6 +175,10 @@ struct BackupView: View {
         let now = model.collect(lan: lan, wol: wol)
         return Card(title: "Сохранить") {
             ForEach(BackupModel.Section.allCases) { row($0.rawValue, BackupModel.summary(now, $0)) }
+            if !agents.agents.isEmpty {
+                Toggle("Сохранить и коды доступа агентов", isOn: $model.withCodes).toggleStyle(.checkbox)
+                if model.withCodes { Text("Коды лягут в файл открытым текстом: кто его прочитает, сможет запускать замеры на ваших компьютерах.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            }
             Button { model.save(lan: lan, wol: wol) } label: { Label("Сохранить в файл…", systemImage: "square.and.arrow.down") }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 4)
@@ -190,7 +215,7 @@ struct BackupView: View {
                 ForEach(model.results, id: \.section) { r in
                     HStack(alignment: .firstTextBaseline) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text(r.section.rawValue).frame(width: 170, alignment: .leading)
+                        Text(r.section.rawValue).frame(width: 190, alignment: .leading)
                         Text(r.text).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
@@ -200,7 +225,7 @@ struct BackupView: View {
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).frame(width: Platform.isPhone ? 160 : 190, alignment: .leading)
+            Text(title).frame(width: Platform.isPhone ? 160 : 210, alignment: .leading)
             Text(value).foregroundStyle(.secondary)
         }
     }

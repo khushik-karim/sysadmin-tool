@@ -20,6 +20,8 @@ public sealed class Backup
     {
         public bool IsEmpty => this == new Options();
     }
+    /// <summary>Агент «Скорости LAN»; Code — только если пользователь попросил сохранить коды.</summary>
+    public sealed record Agent(string Host, string Name, bool Auto, string? Code);
     public sealed class BadFile(string message) : Exception(message);
 
     public List<MonitorList.Row> Nodes = [];
@@ -27,6 +29,11 @@ public sealed class Backup
     public List<Cert> Certs = [];
     public List<Wake> Wakes = [];
     public Options Settings = new();
+    /// <summary>Правила уведомлений групп; пустое имя — общее.</summary>
+    public Dictionary<string, AlertRule> Rules = [];
+    public List<IPPlan.Entry> Plan = [];
+    public List<IPPlan.Pool> Pools = [];
+    public List<Agent> Agents = [];
 
     // Заполняется при чтении
     public List<string> NodeErrors = [];
@@ -34,7 +41,7 @@ public sealed class Backup
     public DateTime? Created;
     public string Source = "";
 
-    public bool IsEmpty => Nodes.Count + Devices.Count + Certs.Count + Wakes.Count == 0 && Settings.IsEmpty;
+    public bool IsEmpty => Nodes.Count + Devices.Count + Certs.Count + Wakes.Count + Rules.Count + Plan.Count + Pools.Count + Agents.Count == 0 && Settings.IsEmpty;
 
     public const string Format = "sysadmin-tool-backup";
     public const int Version = 1;
@@ -64,13 +71,18 @@ public sealed class Backup
         {
             ["format"] = Format, ["version"] = Version, ["source"] = source, ["created"] = DateTimeOffset.Now.ToUnixTimeSeconds(),
             ["nodes"] = List(Nodes, r => Item(("kind", r.Kind.ToString().ToLowerInvariant()), ("address", r.Address), ("port", r.Port > 0 ? r.Port : null),
-                ("comment", S(r.Comment)), ("group", S(r.Group)), ("parent", S(r.Parent)), ("paused", r.Paused ? true : null))),
+                ("comment", S(r.Comment)), ("group", S(r.Group)), ("parent", S(r.Parent)), ("paused", r.Paused ? true : null), ("rule", r.Rule?.Json()))),
             ["devices"] = List(Devices.OrderByDescending(d => d.Last), d => Item(("mac", S(d.Mac)), ("ip", S(d.Ip)), ("name", S(d.Name)),
                 ("label", S(d.Label)), ("note", S(d.Note)), ("kind", S(d.Kind?.Key())), ("first", T(d.First)), ("last", T(d.Last)))),
             ["certs"] = List(Certs, c => Item(("host", c.Host), ("port", c.Port))),
             ["wol"] = List(Wakes, w => Item(("name", w.Name), ("mac", w.Mac), ("target", w.Target), ("port", w.Port))),
             ["settings"] = Item(("interval", Settings.Interval), ("notify", Settings.Notify), ("quiet", Settings.Quiet),
                 ("quietFrom", Settings.QuietFrom), ("quietTo", Settings.QuietTo), ("certsNotify", Settings.CertsNotify)),
+            ["rules"] = List(Rules.OrderBy(x => x.Key, StringComparer.Ordinal), x => Item(("group", x.Key), ("rule", x.Value.Json()))),
+            ["ipplan"] = List(Plan.OrderByDescending(e => e.Last ?? DateTime.MaxValue), e => Item(("ip", e.Ip), ("reserved", e.Reserved ? true : null), ("name", S(e.Name)), ("note", S(e.Note)),
+                ("owner", S(e.Owner)), ("mac", S(e.Mac)), ("host", S(e.Host)), ("last", e.Last is { } l ? T(l) : null))),
+            ["dhcp"] = List(Pools, p => Item(("subnet", p.Subnet), ("from", p.From), ("to", p.To))),
+            ["agents"] = List(Agents, a => Item(("host", a.Host), ("name", S(a.Name)), ("auto", a.Auto), ("code", S(a.Code)))),
         };
         return JsonSerializer.SerializeToUtf8Bytes(root, new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
@@ -109,7 +121,7 @@ public sealed class Backup
             if (address.Length > 2000) { b.NodeErrors.Add($"{head}…: слишком длинный адрес"); continue; }
             if (MonitorTool.Problem(k, address, port) is { } p) { b.NodeErrors.Add($"{head}: {p}"); continue; }
             b.Nodes.Add(new(k, k == MonitorTool.Kind.Http ? address : Validator.Host(address) ?? address, port, Line(Str(o, "comment"), 200),
-                Line(Str(o, "group"), 60), Line(Str(o, "parent"), 2100), Bool(o, "paused") ?? false));
+                Line(Str(o, "group"), 60), Line(Str(o, "parent"), 2100), Bool(o, "paused") ?? false, AlertRule.Parse(o, "rule")));
         }
 
         var seen = new HashSet<string>();
@@ -144,6 +156,39 @@ public sealed class Backup
             int? Minute(string k) => Int(s, k) is { } v and >= 0 and < 1440 ? v : null;
             b.Settings = new(Int(s, "interval") is { } i && Intervals.Contains(i) ? i : null, Bool(s, "notify"), Bool(s, "quiet"),
                 Minute("quietFrom"), Minute("quietTo"), Bool(s, "certsNotify"));
+        }
+
+        foreach (var o in Items("rules"))
+            if (AlertRule.Parse(o, "rule") is { } rule) b.Rules[Line(Str(o, "group"), 60) ?? ""] = rule; else b.Skipped++;
+
+        seen.Clear();
+        foreach (var o in Items("ipplan"))
+        {
+            if (Str(o, "ip") is not { } ip || IPv4.Parse(ip) is not { } num || IPv4.Str(num) != ip) { b.Skipped++; continue; }
+            if (!seen.Add(ip)) continue;
+            var e = new IPPlan.Entry(ip)
+            {
+                Reserved = Bool(o, "reserved") ?? false, Name = Line(Str(o, "name"), 80), Note = Text(Str(o, "note"), 500), Owner = Mac(Str(o, "owner")),
+                Mac = Mac(Str(o, "mac")), Host = Line(Str(o, "host"), 200), Last = Date(o, "last"),
+            };
+            if (e.IsEmpty) b.Skipped++; else b.Plan.Add(e);
+        }
+
+        foreach (var o in Items("dhcp"))
+        {
+            if (IPPlan.CheckedPool(Str(o, "subnet"), Str(o, "from"), Str(o, "to")) is not { } p) { b.Skipped++; continue; }
+            b.Pools.RemoveAll(x => x.Subnet == p.Subnet);
+            b.Pools.Add(p);
+        }
+
+        seen.Clear();
+        foreach (var o in Items("agents"))
+        {
+            var host = (Str(o, "host") ?? "").Trim();
+            if (host.Length > 300 || LanAgents.Split(host) == null) { b.Skipped++; continue; }
+            var code = Str(o, "code")?.Trim();
+            if (code is not { Length: <= 100 } || LanCode.Clean(code).Length < LanCode.Minimum) code = null;
+            if (seen.Add(host)) b.Agents.Add(new(host, LanSpeed.Clean(Str(o, "name") ?? ""), Bool(o, "auto") ?? true, code));
         }
         return b;
     }

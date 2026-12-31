@@ -17,6 +17,9 @@ struct Backup {
         var isEmpty: Bool { self == Settings() }
     }
 
+    /// Агент «Скорости LAN»; code — только если пользователь попросил сохранить коды.
+    struct Agent: Equatable { var host: String, name: String, auto: Bool, code: String? }
+
     struct BadFile: LocalizedError { let errorDescription: String? }
 
     var nodes: [MonitorList.Row] = []
@@ -24,6 +27,11 @@ struct Backup {
     var certs: [CertTarget] = []
     var wake: [Wake] = []
     var settings = Settings()
+    /// Правила уведомлений групп; пустое имя — общее.
+    var rules: [String: AlertRule] = [:]
+    var plan: [IPPlan.Entry] = []
+    var pools: [IPPlan.Pool] = []
+    var agents: [Agent] = []
 
     // Заполняется при чтении
     var nodeErrors: [String] = []
@@ -31,7 +39,7 @@ struct Backup {
     var created: Date?
     var source = ""
 
-    var isEmpty: Bool { nodes.isEmpty && devices.isEmpty && certs.isEmpty && wake.isEmpty && settings.isEmpty }
+    var isEmpty: Bool { nodes.isEmpty && devices.isEmpty && certs.isEmpty && wake.isEmpty && settings.isEmpty && rules.isEmpty && plan.isEmpty && pools.isEmpty && agents.isEmpty }
 
     static let format = "sysadmin-tool-backup"
     static let version = 1
@@ -54,7 +62,7 @@ struct Backup {
             "format": Self.format, "version": Self.version, "source": source, "created": Int(now.timeIntervalSince1970),
             "nodes": nodes.prefix(Self.maxItems).map { r in
                 item([("kind", Self.name(r.kind)), ("address", r.address), ("port", r.port > 0 ? r.port : nil), ("comment", r.comment),
-                      ("group", r.group), ("parent", r.parent), ("paused", r.paused ? true : nil)])
+                      ("group", r.group), ("parent", r.parent), ("paused", r.paused ? true : nil), ("rule", r.rule?.json)])
             },
             "devices": devices.sorted { $0.last > $1.last }.prefix(Self.maxItems).map { d in
                 item([("mac", d.mac), ("ip", d.ip), ("name", d.name), ("label", d.label), ("note", d.note), ("kind", d.kind?.rawValue),
@@ -64,6 +72,13 @@ struct Backup {
             "wol": wake.prefix(Self.maxItems).map { ["name": $0.name, "mac": $0.mac, "target": $0.target, "port": $0.port] as [String: Any] },
             "settings": item([("interval", s.interval), ("notify", s.notify), ("quiet", s.quiet), ("quietFrom", s.quietFrom),
                               ("quietTo", s.quietTo), ("certsNotify", s.certsNotify)]),
+            "rules": rules.sorted { $0.key < $1.key }.map { ["group": $0.key, "rule": $0.value.json] as [String: Any] },
+            "ipplan": plan.sorted { ($0.last ?? .distantFuture) > ($1.last ?? .distantFuture) }.prefix(Self.maxItems).map { e in
+                item([("ip", e.ip), ("reserved", e.reserved ? true : nil), ("name", e.name), ("note", e.note), ("owner", e.owner), ("mac", e.mac), ("host", e.host),
+                      ("last", e.last.map { Int($0.timeIntervalSince1970) })])
+            },
+            "dhcp": pools.map { ["subnet": $0.subnet, "from": $0.from, "to": $0.to] },
+            "agents": agents.map { a in item([("host", a.host), ("name", a.name), ("auto", a.auto), ("code", a.code)]) },
         ]
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     }
@@ -101,7 +116,7 @@ struct Backup {
             guard address.count <= 2000 else { b.nodeErrors.append("\(address.prefix(60))…: слишком длинный адрес"); continue }
             if let p = MonitorModel.problem(kind, address, port) { b.nodeErrors.append("\(address.prefix(60)): \(p)"); continue }
             b.nodes.append(.init(kind: kind, address: kind == .http ? address : Validator.host(address) ?? address, port: port, comment: line(str(o, "comment"), 200),
-                                 group: line(str(o, "group"), 60), parent: line(str(o, "parent"), 2100), paused: bool(o, "paused") ?? false))
+                                 group: line(str(o, "group"), 60), parent: line(str(o, "parent"), 2100), paused: bool(o, "paused") ?? false, rule: rule(o["rule"])))
         }
 
         var seen = Set<String>()
@@ -133,7 +148,50 @@ struct Backup {
             b.settings = Settings(interval: int(o, "interval").flatMap { intervals.contains($0) ? $0 : nil }, notify: bool(o, "notify"),
                                   quiet: bool(o, "quiet"), quietFrom: minute("quietFrom"), quietTo: minute("quietTo"), certsNotify: bool(o, "certsNotify"))
         }
+
+        for o in items("rules") {
+            guard let r = rule(o["rule"]) else { b.skipped += 1; continue }
+            b.rules[line(str(o, "group"), 60) ?? ""] = r
+        }
+
+        seen = []
+        for o in items("ipplan") {
+            // 010.0.0.8 — тот же адрес, что 10.0.0.8, но под другим именем в списке; такие строки не берём.
+            guard let ip = str(o, "ip"), Validator.isIPv4(ip), !ip.split(separator: ".").contains(where: { $0.count > 1 && $0.hasPrefix("0") }) else { b.skipped += 1; continue }
+            guard seen.insert(ip).inserted else { continue }
+            let e = IPPlan.Entry(ip: ip, reserved: bool(o, "reserved") ?? false, name: line(str(o, "name"), 80), note: text(str(o, "note"), 500),
+                                 owner: Self.mac(str(o, "owner")), mac: Self.mac(str(o, "mac")), host: line(str(o, "host"), 200), last: date(o, "last"))
+            if e.isEmpty { b.skipped += 1 } else { b.plan.append(e) }
+        }
+
+        for o in items("dhcp") {
+            guard let r = IPPlan.parse(str(o, "subnet") ?? ""), let f = str(o, "from"), let t = str(o, "to"), let x = IPv4Calc.parse(f), let y = IPv4Calc.parse(t),
+                  x <= y, x > r.network, y < r.network | ~r.mask else { b.skipped += 1; continue }
+            b.pools.removeAll { $0.subnet == IPPlan.key(r) }
+            b.pools.append(.init(subnet: IPPlan.key(r), from: f, to: t))
+        }
+
+        seen = []
+        for o in items("agents") {
+            let host = (str(o, "host") ?? "").trimmingCharacters(in: .whitespaces)
+            guard host.count <= 300, LanSpeedModel.split(host) != nil else { b.skipped += 1; continue }
+            let code = str(o, "code").map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { LanCode.clean($0).count >= LanCode.minimum && $0.count <= 100 ? $0 : nil }
+            if seen.insert(host).inserted { b.agents.append(.init(host: host, name: LanSpeed.clean(str(o, "name") ?? ""), auto: bool(o, "auto") ?? true, code: code)) }
+        }
         return b
+    }
+
+    /// Негодные значения заменяются обычными.
+    private static func rule(_ any: Any?) -> AlertRule? {
+        guard let o = any as? [String: Any] else { return nil }
+        var r = AlertRule()
+        if let v = int(o, "fails"), (1...100).contains(v) { r.fails = v }
+        if let v = int(o, "slow"), (1...AlertRule.maxSlow).contains(v) { r.slow = v }
+        if let f = int(o, "from"), let t = int(o, "to"), (0..<1440).contains(f), (0..<1440).contains(t), f != t { r.from = f; r.to = t }
+        r.weekdays = bool(o, "weekdays") ?? false
+        r.always = bool(o, "always") ?? false
+        r.channel = str(o, "channel").flatMap(AlertRule.Channel.init(rawValue:)) ?? .all
+        return r
     }
 
     private static func str(_ o: [String: Any], _ k: String) -> String? { o[k] as? String }

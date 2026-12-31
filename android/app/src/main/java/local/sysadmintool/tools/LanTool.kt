@@ -254,6 +254,7 @@ class LanState private constructor(private val ctx: Context, private val scope: 
 
     /** Устройства, найденные в фоне: обновляет историю и возвращает незнакомые. mark — отметить их «Новое». */
     fun absorb(list: List<LanHost>, mark: Boolean): List<KnownDevice> {
+        local.sysadmintool.core.IPPlan.get(ctx).observe(list.map { local.sysadmintool.core.IPPlan.Seen(it.ip, it.mac, it.name) })
         val now = System.currentTimeMillis(); val fresh = ArrayList<KnownDevice>()
         // Без MAC знакомое устройство с новым IP узнаём по имени в DNS.
         val names = history.values.mapNotNull { it.name?.lowercase() }.toSet()
@@ -324,6 +325,7 @@ class LanState private constructor(private val ctx: Context, private val scope: 
             }
             named.forEach { it.join() }
             remember()
+            local.sysadmintool.core.IPPlan.get(ctx).observe(hosts.map { local.sysadmintool.core.IPPlan.Seen(it.ip, it.mac, it.name) })
             status = "Найдено ${hosts.size} устройств за ${((System.currentTimeMillis() - t0) / 1000.0).fmt()} с в $subnet"
             running = false
         }

@@ -18,6 +18,8 @@ struct MonitorTarget: Codable, Hashable, Identifiable {
     var pausedUntil: Date?
     /// Узел, через который виден этот (роутер филиала). Пока тот лежит, об этом не сообщаем.
     var parent: UUID?
+    /// Своё правило уведомлений (nil — как у группы или общее).
+    var rule: AlertRule?
 
     var paused: Bool { pausedUntil.map { $0 > Date() } ?? false }
     var pauseText: String {
@@ -102,6 +104,9 @@ struct MonitorStatus {
     var cause: UUID?            // недоступен из-за этого узла
     var held = false            // лежал вместе с узлом, от которого зависит
     var freeSince: Date?        // когда тот узел поднялся
+    var slowRun = 0             // медленных ответов подряд
+    var okRun = 0               // нормальных ответов подряд
+    var slowAlerted = false     // о медленном отклике уже сообщили
 
     var uptime: Double? { checks > 0 ? Double(successes) / Double(checks) * 100 : nil }
 }
@@ -198,8 +203,10 @@ final class MonitorModel: ObservableObject {
     @Published var error: String?
     @Published var lastRound: Date?
 
-    /// Сколько неудач подряд считать падением (защита от единичных потерь).
-    static let failThreshold = 2
+    /// Правила групп; пустое имя — общее правило.
+    @Published private(set) var rules: [String: AlertRule] = Store.load("monitor.rules", as: [String: AlertRule].self) ?? [:]
+    @Published var showRules = false
+
     static let maxOutages = 500
     /// Сколько ждать зависимые узлы после восстановления главного: им нужно время загрузиться.
     static let graceSeconds = 120.0
@@ -245,6 +252,24 @@ final class MonitorModel: ObservableObject {
         guard let i = targets.firstIndex(where: { $0.id == id }) else { return }
         targets[i].group = g
         Store.save("monitor.targets", targets)
+    }
+
+    // MARK: Правила уведомлений
+
+    func rule(_ t: MonitorTarget) -> AlertRule { t.rule ?? rule(group: t.group) }
+    /// Правило для узлов группы без своих.
+    func rule(group: String?) -> AlertRule { group.flatMap { rules[$0] } ?? rules[""] ?? AlertRule() }
+
+    /// nil — убрать правило группы. Пустое имя — общее правило.
+    func setRule(_ group: String, _ r: AlertRule?) {
+        rules[group] = r
+        Store.save("monitor.rules", rules)
+    }
+
+    /// Правила групп из резервной копии.
+    func mergeRules(_ list: [String: AlertRule]) {
+        for (g, r) in list { rules[g.isEmpty ? "" : canonicalGroup(g) ?? g] = r }
+        if !list.isEmpty { Store.save("monitor.rules", rules) }
     }
 
     // MARK: Зависимости
@@ -316,6 +341,9 @@ final class MonitorModel: ObservableObject {
                 s.cause = nil
                 s.held = false
                 s.freeSince = nil
+                s.slowRun = 0
+                s.okRun = 0
+                s.slowAlerted = false
                 status[id] = s
             }
             closeOutage(id, .stopped)
@@ -346,11 +374,12 @@ final class MonitorModel: ObservableObject {
                 var t = targets[i]
                 if let c = r.comment { t.comment = c }
                 if let g { t.group = g }
+                if let x = r.rule { t.rule = x }
                 if t == targets[i] { same += 1; untouched.insert(t.id) } else { targets[i] = t; updated += 1 }
                 ids.append(t.id)
             } else {
                 let t = MonitorTarget(kind: r.kind, address: r.address, port: r.port, comment: r.comment, group: g,
-                                      pausedUntil: r.paused ? .distantFuture : nil)
+                                      pausedUntil: r.paused ? .distantFuture : nil, rule: r.rule)
                 targets.append(t)
                 added.append(t)
                 ids.append(t.id)
@@ -437,7 +466,7 @@ final class MonitorModel: ObservableObject {
 
     /// Изменить узел. Возвращает текст ошибки. При смене адреса статистика начинается заново.
     func update(_ id: UUID, kind: MonitorTarget.Kind, address: String, port: Int, comment: String, group: String,
-                parent: UUID?, wholeGroup: Bool?) -> String? {
+                parent: UUID?, wholeGroup: Bool?, rule: AlertRule?) -> String? {
         let a = address.trimmingCharacters(in: .whitespaces)
         if let p = Self.problem(kind, a, port) { return p }
         guard let i = targets.firstIndex(where: { $0.id == id }) else { return nil }
@@ -447,6 +476,7 @@ final class MonitorModel: ObservableObject {
         t.port = kind == .tcp ? port : 0
         t.comment = MonitorTarget.clean(comment)
         t.group = canonicalGroup(group)
+        t.rule = rule
         t.parent = possibleParents(t).contains { $0.id == parent } ? parent : nil
         let moved = !t.sameEndpoint(targets[i])
         targets[i] = t
@@ -467,7 +497,7 @@ final class MonitorModel: ObservableObject {
         // Запись могла остаться с прошлого запуска: узел всё это время лежал.
         guard !outages.contains(where: { $0.target == t.id && $0.end == nil }) else { return }
         outages.append(MonitorOutage(target: t.id, label: t.label, comment: t.comment, reason: reason, start: since))
-        Telegram.shared.down(outages[outages.count - 1], group: t.group, behind: behind)
+        Telegram.shared.down(outages[outages.count - 1], group: t.group, behind: behind, rule: rule(t))
         if outages.count > Self.maxOutages { outages.removeFirst(outages.count - Self.maxOutages) }
         Store.save("monitor.log", outages)
     }
@@ -476,7 +506,7 @@ final class MonitorModel: ObservableObject {
         guard let i = outages.lastIndex(where: { $0.target == id && $0.end == nil }) else { return }
         outages[i].end = Date()
         outages[i].mark = mark
-        if mark != .stopped { Telegram.shared.up(outages[i], group: targets.first { $0.id == id }?.group) }
+        if mark != .stopped, let t = targets.first(where: { $0.id == id }) { Telegram.shared.up(outages[i], group: t.group, rule: rule(t)) }
         Store.save("monitor.log", outages)
     }
 
@@ -508,7 +538,7 @@ final class MonitorModel: ObservableObject {
     /// Проверка, пока программа свёрнута: несколько кругов сразу, чтобы одна потеря не считалась падением.
     func checkInBackground() async {
         guard running else { return }
-        for n in 0..<Self.failThreshold {
+        for n in 0..<min(5, targets.map { rule($0).fails }.max() ?? 2) {
             if n > 0 { try? await Task.sleep(for: .seconds(2)) }
             let list = n == 0 ? targets : targets.filter { status[$0.id]?.lastError != nil }
             if list.isEmpty { break }
@@ -541,6 +571,7 @@ final class MonitorModel: ObservableObject {
         guard let t = targets.first(where: { $0.id == target.id }), t.sameEndpoint(target), !t.paused else { return }
         MonitorHistory.shared.record(t.id, ms: ms)
         var s = status[t.id] ?? MonitorStatus()
+        let rule = rule(t)
         // Был ли перерыв в проверках (перезапуск, пауза, сон компьютера).
         let gap = s.lastCheck.map { Date().timeIntervalSince($0) > interval * 2 + 60 } ?? true
         s.lastCheck = Date()
@@ -549,6 +580,7 @@ final class MonitorModel: ObservableObject {
         if s.history.count > 60 { s.history.removeFirst(s.history.count - 60) }
         s.lastMs = ms
         s.lastError = err
+        if let ms, rule.slow > 0, ms > Double(rule.slow) { s.slowRun += 1; s.okRun = 0 } else { s.slowRun = 0; s.okRun = ms == nil ? 0 : s.okRun + 1 }
         if ms != nil {
             s.successes += 1
             s.failStreak = 0
@@ -557,7 +589,7 @@ final class MonitorModel: ObservableObject {
             s.freeSince = nil
             closeOutage(t.id, gap ? .approx : nil)
             if s.up != true {
-                if s.alertedDown, notify, !QuietHours.active {
+                if s.alertedDown, notify, rule.channel.toDevice, !rule.silent() {
                     Notifier.send("Снова доступен: \(t.fullLabel)", "Был недоступен \(Self.duration(Date().timeIntervalSince(s.since)))", id: "mon-\(t.id)")
                 }
                 s.up = true
@@ -567,7 +599,7 @@ final class MonitorModel: ObservableObject {
         } else {
             s.failStreak += 1
             if s.failStreak == 1 { s.failSince = Date() }
-            if s.up == nil || (s.up == true && s.failStreak >= Self.failThreshold) {
+            if s.up == nil || (s.up == true && s.failStreak >= rule.fails) {
                 s.up = false
                 s.since = Date()
             }
@@ -577,7 +609,9 @@ final class MonitorModel: ObservableObject {
 
     /// После каждого круга проверок: о каких падениях сообщить. Ждём весь круг, чтобы знать, жив ли узел, от которого зависит упавший.
     private func settle() {
+        for t in targets where !t.paused { checkSlow(t) }
         for t in targets where !t.paused {
+            let rule = rule(t)
             guard var s = status[t.id], s.up == false, !s.alertedDown else { continue }
             defer { status[t.id] = s }
             if let c = rootCause(t) {
@@ -594,13 +628,29 @@ final class MonitorModel: ObservableObject {
                 s.held = false
             }
             // В тихие часы ждём: если узел не поднимется до их конца, падение запишется тогда, с настоящим началом.
-            guard s.failStreak >= Self.failThreshold, !QuietHours.active else { continue }
+            guard s.failStreak >= rule.fails, !rule.silent() else { continue }
             s.alertedDown = true
+            s.slowAlerted = false
             let reason = s.lastError ?? "нет ответа"
             let behind = targets.filter { !$0.paused && (status[$0.id]?.failStreak ?? 0) > 0 && status[$0.id]?.alertedDown == false && depends($0, on: t.id) }.count
             openOutage(t, since: s.failSince, reason: reason, behind: behind)
-            if notify { Notifier.send("Недоступен: \(t.fullLabel)", reason + (behind > 0 ? ". За ним недоступны ещё узлы: \(behind)" : ""), id: "mon-\(t.id)") }
+            if notify, rule.channel.toDevice { Notifier.send("Недоступен: \(t.fullLabel)", reason + (behind > 0 ? ". За ним недоступны ещё узлы: \(behind)" : ""), id: "mon-\(t.id)") }
         }
+    }
+
+    /// Узел отвечает, но долго: сообщаем один раз и ещё раз, когда отклик вернулся в норму.
+    private func checkSlow(_ t: MonitorTarget) {
+        guard var s = status[t.id], s.up == true else { return }
+        let r = rule(t)
+        if s.slowAlerted, r.slow == 0 { s.slowAlerted = false; status[t.id] = s; return }
+        let start = !s.slowAlerted && r.slow > 0 && s.slowRun >= AlertRule.slowStreak
+        guard start || (s.slowAlerted && s.okRun >= AlertRule.slowStreak), !r.silent() else { return }
+        s.slowAlerted = start
+        status[t.id] = s
+        let title = (start ? "Медленно отвечает: " : "Отклик снова в норме: ") + t.fullLabel
+        let body = "\(Int((s.lastMs ?? 0).rounded())) мс, порог \(r.slow) мс"
+        if notify, r.channel.toDevice { Notifier.send(title, body, id: "slow-\(t.id)") }
+        Telegram.shared.note((start ? "🟠 " : "🟢 ") + title + "\n" + body, rule: r)
     }
 
     nonisolated static func duration(_ secs: TimeInterval) -> String {
@@ -694,6 +744,8 @@ struct MonitorView: View {
                     .help("Уведомления, работа в фоне и автозапуск")
                 Button { model.showLog = true } label: { Label("Журнал (\(model.outages.count))", systemImage: "clock.arrow.circlepath") }
                     .help("Журнал падений: когда узел упал, сколько лежал и почему")
+                Button { model.showRules = true } label: { Label("Правила", systemImage: "bell") }
+                    .help("Когда и куда сообщать: для всех узлов, для группы или для одного узла")
                 Button { model.showMonth = true } label: { Label("Отчёт", systemImage: "doc.text") }
                     .help("Отчёт о доступности за месяц: PDF для руководителя или заказчика")
                 Menu {
@@ -738,7 +790,8 @@ struct MonitorView: View {
                     if t.paused {
                         Text("пауза").foregroundStyle(.secondary)
                     } else if let ms = s?.lastMs {
-                        Text("\(ms.fmt()) мс").monospacedDigit()
+                        let r = model.rule(t), slow = r.slow > 0 && ms > Double(r.slow)
+                        Text("\(ms.fmt()) мс").monospacedDigit().foregroundStyle(slow ? .orange : .primary).help(slow ? "Дольше порога \(r.slow) мс" : "")
                     } else if let c = model.cause(of: t) {
                         Text("нет связи").foregroundStyle(.orange).lineLimit(1)
                             .help("Не отвечает узел \(c.fullLabel), от которого зависит этот. Отдельного уведомления и записи в журнале не будет.")
@@ -839,6 +892,7 @@ struct MonitorView: View {
             .sheet(item: $model.historyOf) { MonitorHistorySheet(model: model, target: $0) }
             .sheet(isPresented: $model.showLog) { MonitorLogSheet(model: model) }
             .sheet(isPresented: $model.showMonth) { MonthReportSheet(model: model) }
+            .sheet(isPresented: $model.showRules) { AlertRulesSheet(model: model) }
             .sheet(isPresented: $model.showSettings) { MonitorSettingsSheet(model: model) }
             .alert("Список узлов", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
                 Button("OK") {}
@@ -846,10 +900,10 @@ struct MonitorView: View {
                 Text(model.notice ?? "")
             }
             #if os(iOS)
-            Text("Проверки идут, пока программа открыта. Свёрнутую программу \(Platform.deviceWord) будит сам и лишь изредка, поэтому для постоянного наблюдения нужен компьютер. Узел считается упавшим после \(MonitorModel.failThreshold) неудачных проверок подряд.")
+            Text("Проверки идут, пока программа открыта. Свёрнутую программу \(Platform.deviceWord) будит сам и лишь изредка, поэтому для постоянного наблюдения нужен компьютер. Сколько неудач подряд считать падением, задаётся в «Правилах» (сейчас \(model.rule(group: nil).fails)).")
                 .font(.caption).foregroundStyle(.secondary)
             #else
-            Text("\(background ? "Мониторинг работает и с закрытым окном: значок в строке меню." : "Мониторинг работает, пока приложение открыто. Чтобы он шёл и с закрытым окном, включите «Работать в фоне» в настройках.") Узел считается упавшим после \(MonitorModel.failThreshold) неудачных проверок подряд. Нажмите на столбик «История», чтобы увидеть графики за 30 дней.")
+            Text("\(background ? "Мониторинг работает и с закрытым окном: значок в строке меню." : "Мониторинг работает, пока приложение открыто. Чтобы он шёл и с закрытым окном, включите «Работать в фоне» в настройках.") Сколько неудач подряд считать падением, задаётся в «Правилах» (сейчас \(model.rule(group: nil).fails)). Нажмите на столбик «История», чтобы увидеть графики за 30 дней.")
                 .font(.caption).foregroundStyle(.secondary)
             #endif
         }
@@ -921,6 +975,8 @@ struct MonitorEditSheet: View {
     @State private var parent: UUID?
     @State private var wholeGroup = false
     @State private var wasWhole = false
+    @State private var ownRule = false
+    @State private var rule = AlertRule()
     @State private var error: String?
 
     var body: some View {
@@ -973,6 +1029,9 @@ struct MonitorEditSheet: View {
                     }
                 }
             }
+            Toggle("Своё правило уведомлений", isOn: $ownRule).toggleStyle(.checkbox)
+            if ownRule { AlertRuleEditor(rule: $rule).padding(.leading, Platform.isPhone ? 0 : 20) }
+            else { Text("Сейчас как у \(MonitorTarget.cleanGroup(group).map { model.rules[$0] != nil ? "группы" : "всех" } ?? "всех"): \(model.rule(group: MonitorTarget.cleanGroup(group)).summary).").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if let error { Text(error).foregroundStyle(.red) }
             Text("Если узел виден через другой, например камеры через роутер филиала, укажите его в «Зависит от»: когда роутер упадёт, придёт одно уведомление, а не по одному на каждую камеру.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -985,7 +1044,7 @@ struct MonitorEditSheet: View {
                 Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Сохранить") {
                     error = model.update(target.id, kind: kind, address: address, port: port, comment: comment, group: group,
-                                         parent: parent, wholeGroup: wholeGroup == wasWhole ? nil : wholeGroup)
+                                         parent: parent, wholeGroup: wholeGroup == wasWhole ? nil : wholeGroup, rule: ownRule ? rule : nil)
                     if error == nil { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1002,6 +1061,8 @@ struct MonitorEditSheet: View {
             parent = model.parent(of: target)?.id
             wasWhole = model.groupDepends(target.id, group)
             wholeGroup = wasWhole
+            ownRule = target.rule != nil
+            rule = model.rule(target)
         }
     }
 }
@@ -1129,6 +1190,83 @@ struct MonitorSettingsSheet: View {
     }
 }
 
+/// Поля одного правила.
+struct AlertRuleEditor: View {
+    @Binding var rule: AlertRule
+
+    private var fails: [Int] { Set(AlertRule.failChoices + [rule.fails]).sorted() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Считать падением", selection: $rule.fails) {
+                ForEach(fails, id: \.self) { Text($0 == 1 ? "первую неудачу" : "\($0) неудач\($0 < 5 ? "и" : "") подряд").tag($0) }
+            }.fixedSize()
+            Bar(spacing: 8) {
+                Toggle("Предупреждать, если отклик дольше", isOn: Binding(get: { rule.slow > 0 }, set: { rule.slow = $0 ? 200 : 0 })).toggleStyle(.checkbox)
+                if rule.slow > 0 {
+                    TextField("мс", value: Binding(get: { rule.slow }, set: { rule.slow = min(AlertRule.maxSlow, max(1, $0)) }), format: .number.grouping(.never))
+                        .textFieldStyle(.roundedBorder).frame(width: 70)
+                    Text("мс")
+                }
+            }
+            Bar(spacing: 8) {
+                Toggle("Только в эти часы", isOn: Binding(get: { rule.from != nil }, set: { rule.from = $0 ? 8 * 60 : nil; rule.to = $0 ? 20 * 60 : nil })).toggleStyle(.checkbox)
+                if rule.from != nil {
+                    DatePicker("", selection: Self.time(Binding(get: { rule.from ?? 480 }, set: { rule.from = $0 })), displayedComponents: .hourAndMinute).labelsHidden()
+                    Text("до")
+                    DatePicker("", selection: Self.time(Binding(get: { rule.to ?? 1200 }, set: { rule.to = $0 })), displayedComponents: .hourAndMinute).labelsHidden()
+                }
+            }
+            Toggle("Только по будням", isOn: $rule.weekdays).toggleStyle(.checkbox)
+            Toggle("Сообщать и в тихие часы", isOn: $rule.always).toggleStyle(.checkbox)
+            Picker("Куда", selection: $rule.channel) { ForEach(AlertRule.Channel.allCases) { Text($0.title).tag($0) } }.fixedSize()
+        }
+    }
+
+    static func time(_ m: Binding<Int>) -> Binding<Date> {
+        Binding(get: { Calendar.current.date(bySettingHour: m.wrappedValue / 60, minute: m.wrappedValue % 60, second: 0, of: Date()) ?? Date() }, set: {
+            let c = Calendar.current.dateComponents([.hour, .minute], from: $0)
+            m.wrappedValue = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        })
+    }
+}
+
+/// Правила уведомлений: общее и для каждой группы.
+struct AlertRulesSheet: View {
+    @ObservedObject var model: MonitorModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var group = ""
+
+    private var own: Bool { group.isEmpty || model.rules[group] != nil }
+    private var special: [MonitorTarget] { model.targets.filter { $0.rule != nil } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Правила уведомлений").font(.title2.bold())
+            Picker("Для кого", selection: $group) {
+                Text("Все узлы").tag("")
+                ForEach(model.groups, id: \.self) { Text("Группа «\($0)»").tag($0) }
+            }.fixedSize()
+            if !group.isEmpty {
+                Toggle("Своё правило для группы", isOn: Binding(get: { own }, set: { model.setRule(group, $0 ? model.rule(group: nil) : nil) })).toggleStyle(.checkbox)
+            }
+            if own {
+                AlertRuleEditor(rule: Binding(get: { model.rule(group: group) }, set: { model.setRule(group, $0) })).id(group)
+            } else { Text("Как у всех: \(model.rule(group: nil).summary).").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if !special.isEmpty {
+                Divider()
+                Text("Со своим правилом: " + special.map(\.shortName).joined(separator: ", ")).font(.callout).foregroundStyle(.secondary).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Важнее всего правило узла (кнопка «Изменить»), затем группы, затем общее. Если узел упал не в свои часы и не поднялся, сообщение придёт, когда они начнутся, а в журнале будет настоящее время падения. О медленном отклике сообщаем после \(AlertRule.slowStreak) таких ответов подряд.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !model.notify { Text("Уведомления программы сейчас выключены: включите их в «Настройках» мониторинга.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            HStack { Spacer(); Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }
+        .padding(20)
+        .sheetSize(width: 480)
+    }
+}
+
 /// Журнал падений.
 struct MonitorLogSheet: View {
     @ObservedObject var model: MonitorModel
@@ -1142,7 +1280,7 @@ struct MonitorLogSheet: View {
                 Spacer()
                 Text("Всего: \(model.outages.count)").foregroundStyle(.secondary)
             }
-            Text("Падение записывается после \(MonitorModel.failThreshold) неудачных проверок подряд; начало — время первой из них. «Не более» — узел поднялся, пока мониторинг не работал. Хранятся последние \(MonitorModel.maxOutages) записей.")
+            Text("Падение записывается после нескольких неудачных проверок подряд (сколько — в «Правилах»); начало — время первой из них. «Не более» — узел поднялся, пока мониторинг не работал. Хранятся последние \(MonitorModel.maxOutages) записей.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Table(Array(model.outages.reversed())) {

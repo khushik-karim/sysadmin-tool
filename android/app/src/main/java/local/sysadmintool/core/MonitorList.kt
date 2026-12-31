@@ -12,7 +12,9 @@ import java.nio.charset.CharacterCodingException
 object MonitorList {
     data class Row(val kind: MonTarget.Kind, val address: String, val port: Int, val comment: String?, val group: String?, val parent: String?,
         /** Пауза без срока: есть только в резервной копии. */
-        val paused: Boolean = false)
+        val paused: Boolean = false,
+        /** Своё правило уведомлений: тоже только в резервной копии. */
+        val rule: AlertRule? = null)
     class Parsed(val rows: List<Row>, val errors: List<String>)
 
     const val MAX_ROWS = 1000

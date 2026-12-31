@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SyncAlt
@@ -177,6 +178,7 @@ enum class Tool(val title: String, val subtitle: String, val icon: ImageVector, 
     INTERFERENCE("Помехи Wi-Fi", "Соседние сети на вашем канале, провалы сигнала, задержка и потери", Icons.Filled.Sensors, "Сеть"),
     LAN("Сканер LAN", "Устройства в локальной сети", Icons.Filled.Devices, "Сеть"),
     NETMAP("Карта сети", "Роутер и устройства по типам", Icons.Filled.AccountTree, "Сеть"),
+    IPPLAN("План IP-адресов", "Занятые, свободные и закреплённые адреса", Icons.Filled.GridView, "Сеть"),
     DISCOVERY("Сервисы в сети", "Принтеры, Chromecast, AirPlay, NAS: Bonjour и UPnP", Icons.Filled.Cast, "Сеть"),
     INTERNET("Не работает интернет", "Одна кнопка: где обрыв и что делать", Icons.Filled.MedicalServices, "Диагностика"),
     PING("Ping", "Задержка, потери, джиттер", Icons.Filled.MonitorHeart, "Диагностика"),
@@ -240,7 +242,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val converters = ConvertersState(app, viewModelScope)
     val knowledge = local.sysadmintool.tools.KnowledgeState(app)
     val updates = local.sysadmintool.core.Updates(app)
-    val backup = BackupState(app, viewModelScope, monitor, lan, certs, wol)
+    val backup = BackupState(app, viewModelScope, monitor, lan, certs, wol, local.sysadmintool.core.IPPlan.get(app), local.sysadmintool.core.LanAgents.get(app))
 
     init {
         viewModelScope.launch { updates.loop() }
@@ -423,6 +425,7 @@ private fun ToolPane(
                 Tool.INTERFERENCE -> InterferenceScreen(vm.interference)
                 Tool.LAN -> LanScreen(vm.lan)
                 Tool.NETMAP -> NetMapScreen(vm.netmap)
+                Tool.IPPLAN -> local.sysadmintool.tools.IPPlanScreen(vm.lan)
                 Tool.ZONE -> ZoneScreen(vm.zone)
                 Tool.PING -> PingScreen(vm.ping)
                 Tool.TRACE -> TraceScreen(vm.trace)
@@ -541,6 +544,7 @@ private fun reportFor(vm: AppViewModel, t: Tool): (() -> Report)? = when (t) {
     Tool.INTERFERENCE -> { { vm.interference.report() } }
     Tool.LAN -> { { vm.lan.report() } }
     Tool.NETMAP -> { { vm.netmap.report() } }
+    Tool.IPPLAN -> { { local.sysadmintool.tools.ipPlanReport(local.sysadmintool.core.IPPlan.get(vm.getApplication()), vm.lan) } }
     Tool.ZONE -> { { vm.zone.report() } }
     Tool.DISCOVERY -> { { vm.discovery.report() } }
     Tool.PING -> { { vm.ping.report() } }

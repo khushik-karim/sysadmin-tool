@@ -46,9 +46,11 @@ import java.util.concurrent.CancellationException
 class BackupState(
     private val ctx: Context, private val scope: CoroutineScope,
     private val monitor: MonitorState, private val lan: LanState, private val certs: CertsState, private val wol: WolState,
+    private val plan: local.sysadmintool.core.IPPlan, private val agents: local.sysadmintool.core.LanAgents,
 ) {
     enum class Section(val title: String) {
-        NODES("Узлы мониторинга"), DEVICES("Устройства сети"), CERTS("Сроки сертификатов"), WAKE("Wake-on-LAN"), SETTINGS("Настройки мониторинга")
+        NODES("Узлы мониторинга"), DEVICES("Устройства сети"), CERTS("Сроки сертификатов"), WAKE("Wake-on-LAN"),
+        PLAN("План IP-адресов"), AGENTS("Агенты «Скорости LAN»"), SETTINGS("Настройки мониторинга")
     }
 
     var file by mutableStateOf<Backup?>(null); private set
@@ -58,12 +60,19 @@ class BackupState(
     var saved by mutableStateOf<Pair<String, Boolean>?>(null); private set
     var error by mutableStateOf<String?>(null); private set
 
+    /** Сохранять коды доступа агентов. Не запоминается: каждый раз это решают заново. */
+    var withCodes by mutableStateOf(false)
+    val hasAgents get() = agents.agents.isNotEmpty()
+
     fun collect() = Backup(monitor.backupRows(), lan.backupDevices(), certs.targets.toList(),
         wol.devices.map { Backup.Wake(it.name, it.mac, it.target, it.port) },
-        Backup.Settings(monitor.interval.toInt(), monitor.notify, monitor.quiet, monitor.quietFrom, monitor.quietTo, certs.notify))
+        Backup.Settings(monitor.interval.toInt(), monitor.notify, monitor.quiet, monitor.quietFrom, monitor.quietTo, certs.notify),
+        monitor.rules.toMap(), plan.entries.values.toList(), plan.pools.toList(), agents.agents.map { Backup.Agent(it.host, it.name, it.auto, it.code.takeIf { c -> withCodes && c.isNotEmpty() }) })
 
     fun summary(b: Backup, s: Section): String = when (s) {
-        Section.NODES -> "${b.nodes.size}"
+        Section.NODES -> (b.rules.size + b.nodes.count { it.rule != null }).let { "${b.nodes.size}" + if (it > 0) ", правил уведомлений $it" else "" }
+        Section.PLAN -> b.plan.count { it.reserved }.let { "${b.plan.size}" + if (it > 0) ", закреплено $it" else "" }
+        Section.AGENTS -> if (b.agents.isEmpty()) "0" else "${b.agents.size}" + if (b.agents.any { it.code != null }) ", с кодами" else ", без кодов"
         Section.DEVICES -> b.devices.count { it.label != null || it.note != null || it.kind != null }.let { "${b.devices.size}" + if (it > 0) ", подписано $it" else "" }
         Section.CERTS -> "${b.certs.size}"
         Section.WAKE -> "${b.wake.size}"
@@ -71,7 +80,9 @@ class BackupState(
     }
 
     fun has(b: Backup, s: Section) = when (s) {
-        Section.NODES -> b.nodes.isNotEmpty() || b.nodeErrors.isNotEmpty()
+        Section.NODES -> b.nodes.isNotEmpty() || b.nodeErrors.isNotEmpty() || b.rules.isNotEmpty()
+        Section.PLAN -> b.plan.isNotEmpty() || b.pools.isNotEmpty()
+        Section.AGENTS -> b.agents.isNotEmpty()
         Section.DEVICES -> b.devices.isNotEmpty()
         Section.CERTS -> b.certs.isNotEmpty()
         Section.WAKE -> b.wake.isNotEmpty()
@@ -127,7 +138,9 @@ class BackupState(
         var ask = false
         val out = Section.entries.filter { it in picked }.map { s ->
             s to when (s) {
-                Section.NODES -> monitor.restore(b)
+                Section.NODES -> (if (b.nodes.isEmpty() && b.nodeErrors.isEmpty()) "Правила применены" else monitor.restore(b)).also { monitor.mergeRules(b.rules) }
+                Section.PLAN -> plan.merge(b.plan, b.pools)
+                Section.AGENTS -> agents.merge(b.agents)
                 Section.DEVICES -> lan.merge(b.devices)
                 Section.CERTS -> certs.merge(b.certs)
                 Section.WAKE -> wol.merge(b.wake)
@@ -173,6 +186,12 @@ fun BackupScreen(s: BackupState) {
             BackupState.Section.entries.forEach { x ->
                 Row(Modifier.fillMaxWidth()) { Text(x.title, Modifier.weight(1f)); Text(s.summary(now, x), color = muted) }
             }
+            if (s.hasAgents) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(s.withCodes, { s.withCodes = it }); Text("Сохранить и коды доступа агентов", Modifier.weight(1f))
+                }
+                if (s.withCodes) Text("Коды лягут в файл открытым текстом: кто его прочитает, сможет запускать замеры на ваших компьютерах.", color = Orange, style = small)
+            }
             Button({ save.launch("SysAdmin Tool ${SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())}.json") }) { Text("Сохранить в файл") }
             s.saved?.let { (text, ok) -> Text(text, color = if (ok) Green else Red, style = small) }
         }
@@ -210,7 +229,7 @@ fun BackupScreen(s: BackupState) {
             }
         }
         Text(
-            "Файл подходит для Android, macOS и Windows. Токен Telegram в него не попадает: на новом устройстве введите его заново. " +
+            "Файл подходит для Android, macOS, Windows, iPhone и iPad. Токен Telegram в него не попадает: на новом устройстве введите его заново. Коды агентов попадают, только если отметить это при сохранении. " +
                 "Журнал падений и история проверок тоже остаются здесь. В файле есть адреса и имена устройств вашей сети, храните его как рабочий документ.",
             color = muted, style = small,
         )

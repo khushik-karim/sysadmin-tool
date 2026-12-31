@@ -26,7 +26,11 @@ import java.util.Locale
  */
 class Telegram(ctx: Context, private val scope: CoroutineScope, private val quiet: () -> Boolean) {
     data class Chat(val id: String, val title: String)
-    private class Item(val text: String, val date: Long)
+    /** urgent — не ждать конца тихих часов; after — не раньше этого времени: часы из правила узла (0 — сразу). */
+    private class Item(val text: String, val date: Long, val urgent: Boolean = false, val after: Long = 0) {
+        fun ready(now: Long, quiet: Boolean) = after <= now && (!quiet || urgent)
+        fun expired(now: Long) = now - maxOf(date, after) > 24 * 3600_000L
+    }
     private class Failure(val text: String, val retryAfter: Double? = null, val newChat: String? = null)
 
     private val prefs = Prefs(ctx)
@@ -46,35 +50,40 @@ class Telegram(ctx: Context, private val scope: CoroutineScope, private val quie
     private val tokenOk get() = token.matches(Regex("[0-9]{3,20}:[A-Za-z0-9_-]{20,100}"))
     private val chatOk get() = chat.matches(Regex("-?[0-9]{1,20}|@[A-Za-z0-9_]{4,40}"))
 
-    private val queue = ArrayList(prefs.objects("telegram.queue").orEmpty().map { Item(it.optString("text"), it.optLong("date")) })
+    private val queue = ArrayList(prefs.objects("telegram.queue").orEmpty().map { Item(it.optString("text"), it.optLong("date"), it.optBoolean("urgent"), it.optLong("after")) })
     private var worker: Job? = null
+    /** Отправлять пока нечего: ждём нужных часов. */
+    private var idle = false
 
     // ---------- Тексты ----------
 
     private fun time(t: Long) = SimpleDateFormat("dd.MM HH:mm", Locale.ROOT).format(Date(t))
 
-    fun down(o: MonOutage, group: String?, behind: Int) =
-        send(head("🔴 Недоступен", o, group) + "\nПричина: ${o.reason}\nНачало: ${time(o.start)}" + if (behind > 0) "\nЗа ним недоступны ещё узлы: $behind" else "")
+    fun down(o: MonOutage, group: String?, behind: Int, rule: AlertRule) =
+        send(head("🔴 Недоступен", o, group) + "\nПричина: ${o.reason}\nНачало: ${time(o.start)}" + if (behind > 0) "\nЗа ним недоступны ещё узлы: $behind" else "", rule)
 
-    fun up(o: MonOutage, group: String?) =
-        send(head("🟢 Снова доступен", o, group) + "\nНе работал: ${o.durationText} (${time(o.start)} – ${time(o.end ?: System.currentTimeMillis())})")
+    fun up(o: MonOutage, group: String?, rule: AlertRule) =
+        send(head("🟢 Снова доступен", o, group) + "\nНе работал: ${o.durationText} (${time(o.start)} – ${time(o.end ?: System.currentTimeMillis())})", rule)
 
     /** Готовый текст: скорость LAN до агента упала или восстановилась. */
-    fun note(text: String) = send(text)
+    fun note(text: String, rule: AlertRule? = null) = send(text, rule)
 
     private fun head(title: String, o: MonOutage, group: String?) =
         "$title: ${o.label}" + (o.comment?.let { "\nКомментарий: $it" } ?: "") + (group?.let { "\nГруппа: $it" } ?: "")
 
     // ---------- Очередь ----------
 
-    private fun send(text: String) {
+    private fun send(text: String, rule: AlertRule? = null) {
+        if (rule != null && !rule.channel.toTelegram) return
         if (!on || !tokenOk || !chatOk) return
-        queue.add(Item(text.take(3400), System.currentTimeMillis()))
+        queue.add(Item(text.take(3400), System.currentTimeMillis(), rule?.always == true, rule?.nextOpen() ?: 0))
         saveQueue()
+        // Очередь могла ждать конца тихих часов, а это сообщение не ждёт.
+        if (rule?.always == true && idle) { worker?.cancel(); worker = null }
         resume()
     }
 
-    private fun saveQueue() = prefs.setObjects("telegram.queue", queue.map { JSONObject().put("text", it.text).put("date", it.date) })
+    private fun saveQueue() = prefs.setObjects("telegram.queue", queue.map { JSONObject().put("text", it.text).put("date", it.date).put("urgent", it.urgent).put("after", it.after) })
 
     /** Настройки изменились: повторить сразу, а не после долгой паузы. */
     private fun restart() {
@@ -93,24 +102,29 @@ class Telegram(ctx: Context, private val scope: CoroutineScope, private val quie
         // Небольшая пауза собирает падения одной проверки в одно сообщение.
         var wait = 3.0
         var backoff = 15.0
+        idle = false
         while (queue.isNotEmpty()) {
             delay((wait * 1000).toLong())
-            if (quiet()) { wait = 30.0; continue }
-            queue.removeAll { System.currentTimeMillis() - it.date > 24 * 3600_000L }
+            val now = System.currentTimeMillis()
+            queue.removeAll { it.expired(now) }
             while (queue.size > 200) queue.removeAt(0)
-            var n = 0
+            if (queue.isEmpty()) break
+            val pick = ArrayList<Item>()
             var length = 0
+            val silent = quiet()
             for (q in queue) {
+                if (!q.ready(now, silent)) continue
                 length += q.text.length + 2
-                if (n > 0 && length > 3500) break
-                n++
+                if (pick.isNotEmpty() && length > 3500) break
+                pick += q
             }
-            if (n == 0) break
-            val (_, f) = call("sendMessage", JSONObject().put("chat_id", chat).put("text", queue.take(n).joinToString("\n\n") { it.text })
+            idle = pick.isEmpty()
+            if (idle) { wait = 30.0; continue }
+            val (_, f) = call("sendMessage", JSONObject().put("chat_id", chat).put("text", pick.joinToString("\n\n") { it.text })
                 .put("link_preview_options", JSONObject().put("is_disabled", true)))
             if (!isActive) return
             if (f == null) {
-                repeat(n) { queue.removeAt(0) }
+                queue.removeAll(pick.toSet())
                 saveQueue()
                 show("Последнее сообщение доставлено в ${time(System.currentTimeMillis())}", false)
                 wait = 1.5

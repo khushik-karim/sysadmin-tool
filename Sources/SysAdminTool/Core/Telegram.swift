@@ -7,7 +7,15 @@ final class Telegram: ObservableObject {
     static let shared = Telegram()
 
     struct Chat: Identifiable, Hashable { let id: String; let title: String }
-    private struct Item: Codable { var text: String; var date: Date }
+    private struct Item: Codable {
+        var text: String, date: Date
+        /// Не ждать конца тихих часов.
+        var urgent: Bool?
+        /// Не раньше этого времени: часы из правила узла.
+        var after: Date?
+        func ready(_ now: Date, quiet: Bool) -> Bool { (after ?? now) <= now && (!quiet || urgent == true) }
+        func expired(_ now: Date) -> Bool { now.timeIntervalSince(max(date, after ?? date)) > 24 * 3600 }
+    }
     private struct Failure: Error { var text: String; var retryAfter: Double?; var newChat: String? }
 
     @Published var on: Bool { didSet { UserDefaults.standard.set(on, forKey: "telegram.on"); restart() } }
@@ -20,6 +28,8 @@ final class Telegram: ObservableObject {
 
     private var queue: [Item]
     private var worker: Task<Void, Never>?
+    /// Отправлять пока нечего: ждём нужных часов.
+    private var idle = false
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 20
@@ -49,17 +59,18 @@ final class Telegram: ObservableObject {
         return f
     }()
 
-    func down(_ o: MonitorOutage, group: String?, behind: Int) {
-        send(Self.head("🔴 Недоступен", o, group) + "\nПричина: \(o.reason)\nНачало: \(Self.time.string(from: o.start))" + (behind > 0 ? "\nЗа ним недоступны ещё узлы: \(behind)" : ""))
+    func down(_ o: MonitorOutage, group: String?, behind: Int, rule: AlertRule) {
+        send(Self.head("🔴 Недоступен", o, group) + "\nПричина: \(o.reason)\nНачало: \(Self.time.string(from: o.start))" + (behind > 0 ? "\nЗа ним недоступны ещё узлы: \(behind)" : ""), rule)
     }
 
-    func up(_ o: MonitorOutage, group: String?) {
+    func up(_ o: MonitorOutage, group: String?, rule: AlertRule) {
         send(Self.head("🟢 Снова доступен", o, group)
-            + "\nНе работал: \(o.durationText) (\(Self.time.string(from: o.start)) – \(Self.time.string(from: o.end ?? Date())))")
+            + "\nНе работал: \(o.durationText) (\(Self.time.string(from: o.start)) – \(Self.time.string(from: o.end ?? Date())))", rule)
     }
 
     /// Готовый текст: скорость LAN до агента упала или восстановилась.
     func note(_ text: String) { send(text) }
+    func note(_ text: String, rule: AlertRule) { send(text, rule) }
 
     private static func head(_ title: String, _ o: MonitorOutage, _ group: String?) -> String {
         "\(title): \(o.label)" + (o.comment.map { "\nКомментарий: \($0)" } ?? "") + (group.map { "\nГруппа: \($0)" } ?? "")
@@ -67,10 +78,13 @@ final class Telegram: ObservableObject {
 
     // MARK: Очередь
 
-    private func send(_ text: String) {
+    private func send(_ text: String, _ rule: AlertRule? = nil) {
+        if let rule, !rule.channel.toTelegram { return }
         guard on, tokenOK, chatOK else { return }
-        queue.append(Item(text: String(text.prefix(3400)), date: Date()))
+        queue.append(Item(text: String(text.prefix(3400)), date: Date(), urgent: rule?.always == true ? true : nil, after: rule?.nextOpen()))
         saveQueue()
+        // Очередь могла ждать конца тихих часов, а это сообщение не ждёт.
+        if rule?.always == true, idle { worker?.cancel(); worker = nil }
         resume()
     }
 
@@ -92,25 +106,29 @@ final class Telegram: ObservableObject {
     private func deliver() async {
         // Небольшая пауза собирает падения одной проверки в одно сообщение.
         var wait = 3.0, backoff = 15.0
+        idle = false
         while !queue.isEmpty {
             try? await Task.sleep(for: .seconds(wait))
             if Task.isCancelled { return }
-            if QuietHours.active { wait = 30; continue }
-            queue.removeAll { Date().timeIntervalSince($0.date) > 24 * 3600 }
+            queue.removeAll { $0.expired(Date()) }
             if queue.count > 200 { queue.removeFirst(queue.count - 200) }
-            var n = 0, length = 0
-            for q in queue {
+            if queue.isEmpty { break }
+            // Пока идёт отправка, новые сообщения добавляются только в конец, поэтому номера не сдвинутся.
+            var pick: [Int] = [], length = 0
+            let now = Date(), quiet = QuietHours.active
+            for (i, q) in queue.enumerated() where q.ready(now, quiet: quiet) {
                 length += q.text.utf16.count + 2
-                if n > 0, length > 3500 { break }
-                n += 1
+                if !pick.isEmpty, length > 3500 { break }
+                pick.append(i)
             }
-            guard n > 0 else { break }
-            let r = await call("sendMessage", ["chat_id": cleanChat, "text": queue.prefix(n).map(\.text).joined(separator: "\n\n"),
+            idle = pick.isEmpty
+            if idle { wait = 30; continue }
+            let r = await call("sendMessage", ["chat_id": cleanChat, "text": pick.map { queue[$0].text }.joined(separator: "\n\n"),
                                                "link_preview_options": ["is_disabled": true]])
             if Task.isCancelled { return }
             switch r {
             case .success:
-                queue.removeFirst(n)
+                for i in pick.reversed() { queue.remove(at: i) }
                 saveQueue()
                 show("Последнее сообщение доставлено в \(Self.time.string(from: Date()))", false)
                 wait = 1.5

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -80,6 +81,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import local.sysadmintool.core.AlertRule
 import local.sysadmintool.core.MonitorHistory
 import local.sysadmintool.core.MonitorList
 import local.sysadmintool.core.MonitorService
@@ -111,7 +113,9 @@ data class MonTarget(val id: String, val kind: Kind, val address: String, val po
     /** До какого времени узел не проверять (0 — проверять, MAX_VALUE — пока не возобновят). */
     val pausedUntil: Long = 0,
     /** Узел, через который виден этот (роутер филиала). Пока тот лежит, об этом не сообщаем. */
-    val parent: String? = null) {
+    val parent: String? = null,
+    /** Своё правило уведомлений (null — как у группы или общее). */
+    val rule: AlertRule? = null) {
     val paused get() = pausedUntil > System.currentTimeMillis()
     val pauseText: String get() {
         if (pausedUntil == Long.MAX_VALUE) return "без срока"
@@ -173,6 +177,8 @@ data class MonStatus(
     /** Лежал вместе с узлом, от которого зависит; когда тот поднялся. */
     val held: Boolean = false,
     val freeSince: Long? = null,
+    /** Медленных и нормальных ответов подряд; о медленном отклике уже сообщили. */
+    val slowRun: Int = 0, val okRun: Int = 0, val slowAlerted: Boolean = false,
 ) {
     val uptime: Double? get() = if (checks > 0) successes * 100.0 / checks else null
 }
@@ -225,7 +231,7 @@ object MonProbe {
 class MonitorState private constructor(private val ctx: Context, private val scope: CoroutineScope) {
     private val prefs = Prefs(ctx)
     val targets = mutableStateListOf<MonTarget>().apply {
-        addAll(prefs.objects("monitor.targets")?.map { MonTarget(it.getString("id"), MonTarget.Kind.valueOf(it.getString("kind")), it.getString("address"), it.optInt("port"), MonTarget.clean(it.optString("comment")), MonTarget.cleanGroup(it.optString("group")), it.optLong("paused"), it.optString("parent").ifEmpty { null }) }
+        addAll(prefs.objects("monitor.targets")?.map { MonTarget(it.getString("id"), MonTarget.Kind.valueOf(it.getString("kind")), it.getString("address"), it.optInt("port"), MonTarget.clean(it.optString("comment")), MonTarget.cleanGroup(it.optString("group")), it.optLong("paused"), it.optString("parent").ifEmpty { null }, AlertRule.parse(it.opt("rule"))) }
             ?: listOf(
                 MonTarget(UUID.randomUUID().toString(), MonTarget.Kind.PING, "8.8.8.8"),
                 MonTarget(UUID.randomUUID().toString(), MonTarget.Kind.HTTP, "https://www.google.com"),
@@ -303,6 +309,27 @@ class MonitorState private constructor(private val ctx: Context, private val sco
         return if (quietFrom <= quietTo) m in quietFrom until quietTo else m >= quietFrom || m < quietTo
     }
 
+    // ---------- Правила уведомлений ----------
+
+    /** Правила групп; пустое имя — общее правило. */
+    val rules = mutableStateMapOf<String, AlertRule>().apply { prefs.objects("monitor.rules")?.forEach { o -> AlertRule.parse(o.opt("rule"))?.let { put(o.optString("group"), it) } } }
+    var showRules by mutableStateOf(false)
+
+    fun rule(t: MonTarget) = t.rule ?: ruleOf(t.group)
+    /** Правило для узлов группы без своих. */
+    fun ruleOf(group: String?) = group?.let { rules[it] } ?: rules[""] ?: AlertRule()
+
+    /** null — убрать правило группы. Пустое имя — общее правило. */
+    fun setRule(group: String, r: AlertRule?) { if (r == null) rules.remove(group) else rules[group] = r; saveRules() }
+
+    /** Правила групп из резервной копии. */
+    fun mergeRules(list: Map<String, AlertRule>) {
+        list.forEach { (g, r) -> rules[canonicalGroup(g).orEmpty()] = r }
+        if (list.isNotEmpty()) saveRules()
+    }
+
+    private fun saveRules() = prefs.setObjects("monitor.rules", rules.map { (g, r) -> JSONObject().put("group", g).put("rule", r.json()) })
+
     // ---------- Зависимости ----------
 
     private fun find(id: String?) = id?.let { i -> targets.firstOrNull { it.id == i } }
@@ -361,7 +388,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
             val i = targets.indexOfFirst { it.id == item.id }
             if (i < 0) return@forEach
             targets[i] = targets[i].copy(pausedUntil = until)
-            status[item.id]?.let { status[item.id] = it.copy(up = null, lastMs = null, lastError = null, failStreak = 0, alertedDown = false, cause = null, held = false, freeSince = null) }
+            status[item.id]?.let { status[item.id] = it.copy(up = null, lastMs = null, lastError = null, failStreak = 0, alertedDown = false, cause = null, held = false, freeSince = null, slowRun = 0, okRun = 0, slowAlerted = false) }
             closeOutage(item.id, MonOutage.Mark.STOPPED)
         }
         save()
@@ -393,7 +420,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
     fun changeNotify(v: Boolean) { notify = v; prefs.setBool("monitor.notify", v) }
 
     private fun save() = prefs.setObjects("monitor.targets", targets.map {
-        JSONObject().put("id", it.id).put("kind", it.kind.name).put("address", it.address).put("port", it.port).put("comment", it.comment).put("group", it.group).put("paused", it.pausedUntil).put("parent", it.parent)
+        JSONObject().put("id", it.id).put("kind", it.kind.name).put("address", it.address).put("port", it.port).put("comment", it.comment).put("group", it.group).put("paused", it.pausedUntil).put("parent", it.parent).put("rule", it.rule?.json())
     })
 
     fun add() {
@@ -446,11 +473,11 @@ class MonitorState private constructor(private val ctx: Context, private val sco
             val g = r.group?.let { canonicalGroup(it) }
             val i = targets.indexOfFirst { it.kind == r.kind && it.port == r.port && it.address.equals(r.address, ignoreCase = true) }
             if (i >= 0) {
-                val t = targets[i].copy(comment = r.comment ?: targets[i].comment, group = g ?: targets[i].group)
+                val t = targets[i].copy(comment = r.comment ?: targets[i].comment, group = g ?: targets[i].group, rule = r.rule ?: targets[i].rule)
                 ids += t.id
                 if (t == targets[i]) { same++; untouched += t.id } else { targets[i] = t; updated++ }
             } else {
-                val t = MonTarget(UUID.randomUUID().toString(), r.kind, r.address, r.port, r.comment, g, if (r.paused) Long.MAX_VALUE else 0)
+                val t = MonTarget(UUID.randomUUID().toString(), r.kind, r.address, r.port, r.comment, g, if (r.paused) Long.MAX_VALUE else 0, rule = r.rule)
                 targets += t; added += t; ids += t.id
             }
         }
@@ -470,7 +497,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
     }
 
     fun backupRows() = sections.flatMap { it.second }.map {
-        MonitorList.Row(it.kind, it.address, it.port, it.comment, it.group, parentOf(it)?.label, it.pausedUntil == Long.MAX_VALUE)
+        MonitorList.Row(it.kind, it.address, it.port, it.comment, it.group, parentOf(it)?.label, it.pausedUntil == Long.MAX_VALUE, it.rule)
     }
 
     /** Узлы из резервной копии; если список ещё не меняли, примеры из него не нужны. */
@@ -508,7 +535,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
     }
 
     /** Изменить узел. Возвращает текст ошибки. При смене адреса статистика начинается заново. */
-    fun update(id: String, kind: MonTarget.Kind, address: String, port: Int, comment: String, group: String, parent: String?, wholeGroup: Boolean?): String? {
+    fun update(id: String, kind: MonTarget.Kind, address: String, port: Int, comment: String, group: String, parent: String?, wholeGroup: Boolean?, rule: AlertRule?): String? {
         val a = address.trim()
         problem(kind, a, port)?.let { return it }
         editing = null
@@ -516,7 +543,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
         if (i < 0) return null
         val old = targets[i]
         val t = old.copy(kind = kind, address = a, port = if (kind == MonTarget.Kind.TCP) port else 0, comment = MonTarget.clean(comment), group = canonicalGroup(group),
-            parent = parent?.takeIf { p -> possibleParents(old).any { it.id == p } })
+            parent = parent?.takeIf { p -> possibleParents(old).any { it.id == p } }, rule = rule)
         targets[i] = t
         if (wholeGroup != null) bindGroup(id, wholeGroup)
         save()
@@ -538,7 +565,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
         // Запись могла остаться с прошлого запуска: узел всё это время лежал.
         if (outages.any { it.target == t.id && it.end == null }) return
         outages += MonOutage(t.id, t.label, t.comment, reason, since)
-        telegram.down(outages.last(), t.group, behind)
+        telegram.down(outages.last(), t.group, behind, rule(t))
         while (outages.size > MAX_OUTAGES) outages.removeAt(0)
         saveLog()
     }
@@ -547,7 +574,7 @@ class MonitorState private constructor(private val ctx: Context, private val sco
         val i = outages.indexOfLast { it.target == id && it.end == null }
         if (i < 0) return
         outages[i] = outages[i].copy(end = System.currentTimeMillis(), mark = mark)
-        if (mark != MonOutage.Mark.STOPPED) telegram.up(outages[i], targets.firstOrNull { it.id == id }?.group)
+        if (mark != MonOutage.Mark.STOPPED) targets.firstOrNull { it.id == id }?.let { telegram.up(outages[i], it.group, rule(it)) }
         saveLog()
     }
 
@@ -588,20 +615,22 @@ class MonitorState private constructor(private val ctx: Context, private val sco
         if (ms == null && offline()) return   // сеть пропала во время проверки
         history.record(t.id, ms)
         var s = status[t.id] ?: MonStatus()
+        val rule = rule(t)
         val now = System.currentTimeMillis()
         // Был ли перерыв в проверках (перезапуск, пауза, сон телефона).
         val gap = s.lastCheck?.let { now - it > interval * 2000 + 60_000 } ?: true
         s = s.copy(lastCheck = now, checks = s.checks + 1, history = (s.history + ms).takeLast(40), lastMs = ms, lastError = err)
+        s = if (ms != null && rule.slow > 0 && ms > rule.slow) s.copy(slowRun = s.slowRun + 1, okRun = 0) else s.copy(slowRun = 0, okRun = if (ms == null) 0 else s.okRun + 1)
         if (ms != null) {
             s = s.copy(successes = s.successes + 1, failStreak = 0, cause = null, held = false, freeSince = null)
             closeOutage(t.id, if (gap) MonOutage.Mark.APPROX else MonOutage.Mark.NONE)
             if (s.up != true) {
-                if (s.alertedDown && notify && !quietNow) Notifier.send(ctx, "mon-${t.id}", "Снова доступен: ${t.fullLabel}", "Был недоступен ${duration(now - s.since)}")
+                if (s.alertedDown && notify && rule.channel.toDevice && !rule.silent(quietNow)) Notifier.send(ctx, "mon-${t.id}", "Снова доступен: ${t.fullLabel}", "Был недоступен ${duration(now - s.since)}")
                 s = s.copy(up = true, since = now, alertedDown = false)
             }
         } else {
             s = s.copy(failStreak = s.failStreak + 1, failSince = if (s.failStreak == 0) now else s.failSince)
-            if (s.up == null || (s.up == true && s.failStreak >= FAIL_THRESHOLD)) s = s.copy(up = false, since = now)
+            if (s.up == null || (s.up == true && s.failStreak >= rule.fails)) s = s.copy(up = false, since = now)
         }
         status[t.id] = s
     }
@@ -609,7 +638,9 @@ class MonitorState private constructor(private val ctx: Context, private val sco
     /** После каждого круга проверок: о каких падениях сообщить. Ждём весь круг, чтобы знать, жив ли узел, от которого зависит упавший. */
     private fun settle() {
         val now = System.currentTimeMillis()
+        targets.filter { !it.paused }.forEach { checkSlow(it) }
         targets.filter { !it.paused }.forEach { t ->
+            val rule = rule(t)
             var s = status[t.id] ?: return@forEach
             if (s.up != false || s.alertedDown) return@forEach
             val c = rootCause(t)
@@ -623,15 +654,29 @@ class MonitorState private constructor(private val ctx: Context, private val sco
                 s = if (now - since < GRACE_MS) s.copy(freeSince = since) else s.copy(held = false)
             }
             // В тихие часы ждём: если узел не поднимется до их конца, падение запишется тогда, с настоящим началом.
-            if (!s.held && s.failStreak >= FAIL_THRESHOLD && !quietNow) {
-                s = s.copy(alertedDown = true)
+            if (!s.held && s.failStreak >= rule.fails && !rule.silent(quietNow)) {
+                s = s.copy(alertedDown = true, slowAlerted = false)
                 val reason = s.lastError ?: "нет ответа"
                 val behind = targets.count { x -> !x.paused && status[x.id]?.let { it.failStreak > 0 && !it.alertedDown } == true && depends(x, t.id) }
                 openOutage(t, s.failSince, reason, behind)
-                if (notify) Notifier.send(ctx, "mon-${t.id}", "Недоступен: ${t.fullLabel}", reason + if (behind > 0) ". За ним недоступны ещё узлы: $behind" else "")
+                if (notify && rule.channel.toDevice) Notifier.send(ctx, "mon-${t.id}", "Недоступен: ${t.fullLabel}", reason + if (behind > 0) ". За ним недоступны ещё узлы: $behind" else "")
             }
             status[t.id] = s
         }
+    }
+
+    /** Узел отвечает, но долго: сообщаем один раз и ещё раз, когда отклик вернулся в норму. */
+    private fun checkSlow(t: MonTarget) {
+        val s = status[t.id]?.takeIf { it.up == true } ?: return
+        val r = rule(t)
+        if (s.slowAlerted && r.slow == 0) { status[t.id] = s.copy(slowAlerted = false); return }
+        val start = !s.slowAlerted && r.slow > 0 && s.slowRun >= AlertRule.SLOW_STREAK
+        if (!start && !(s.slowAlerted && s.okRun >= AlertRule.SLOW_STREAK) || r.silent(quietNow)) return
+        status[t.id] = s.copy(slowAlerted = start)
+        val title = (if (start) "Медленно отвечает: " else "Отклик снова в норме: ") + t.fullLabel
+        val body = "${(s.lastMs ?: 0.0).fmt(0)} мс, порог ${r.slow} мс"
+        if (notify && r.channel.toDevice) Notifier.send(ctx, "slow-${t.id}", title, body)
+        telegram.note((if (start) "🟠 " else "🟢 ") + title + "\n" + body, r)
     }
 
     fun report(): Report {
@@ -682,7 +727,6 @@ class MonitorState private constructor(private val ctx: Context, private val sco
             else -> null
         }
 
-        const val FAIL_THRESHOLD = 2
         /** Сколько ждать зависимые узлы после восстановления главного: им нужно время загрузиться. */
         const val GRACE_MS = 120_000L
         const val MAX_OUTAGES = 500
@@ -703,6 +747,7 @@ fun MonitorScreen(s: MonitorState) {
     if (s.showLog) MonitorLogDialog(s)
     if (s.showMonth) MonthReportDialog(s)
     if (s.showSettings) MonitorSettingsDialog(s)
+    if (s.showRules) AlertRulesDialog(s)
     s.notice?.let { n ->
         AlertDialog(onDismissRequest = { s.notice = null }, title = { Text("Список узлов") }, text = { Text(n) },
             confirmButton = { TextButton(onClick = { s.notice = null }) { Text("OK") } })
@@ -739,6 +784,7 @@ fun MonitorScreen(s: MonitorState) {
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { s.showSettings = true }) { Icon(Icons.Filled.Settings, null); Text(" Настройки") }
         }
+        TextButton(onClick = { s.showRules = true }) { Icon(Icons.Filled.Notifications, null); Text(" Правила уведомлений") }
         ChoiceRow("Интервал", listOf(10L to "10 с", 30L to "30 с", 60L to "1 мин", 300L to "5 мин"), s.interval) { s.changeInterval(it) }
         Row {
             TextButton(onClick = { s.showLog = true }) {
@@ -779,8 +825,9 @@ fun MonitorScreen(s: MonitorState) {
                             st?.uptime?.let { "доступность ${it.fmt()}%" },
                             st?.takeIf { it.up != null }?.let { MonitorState.duration(System.currentTimeMillis() - it.since) },
                         ).joinToString(" · ")
-                        Text(sub, style = MaterialTheme.typography.bodySmall,
-                            color = if (cause != null) Orange else if (st?.up == false) Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                        val slow = !t.paused && st?.lastMs != null && s.rule(t).let { it.slow > 0 && st.lastMs > it.slow }
+                        Text(sub + if (slow) " · медленно" else "", style = MaterialTheme.typography.bodySmall,
+                            color = if (slow || cause != null) Orange else if (st?.up == false) Red else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (parent != null && cause == null) Text("за «${parent.shortName}»", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (!st?.history.isNullOrEmpty()) HistoryBars(st!!.history, Modifier.clickable(onClickLabel = "История за 30 дней") { s.historyOf = t }.padding(vertical = 8.dp).fillMaxWidth().height(14.dp).padding(top = 3.dp))
                     }
@@ -791,7 +838,7 @@ fun MonitorScreen(s: MonitorState) {
             }
         } }
         Text(
-            "Нажмите на узел, чтобы увидеть историю за 30 дней или изменить адрес, комментарий и группу. ${if (s.background) "Мониторинг работает и при закрытом приложении." else "Мониторинг работает, пока приложение открыто. Чтобы он шёл и при закрытом, включите «Работать в фоне» в настройках."} Узел считается упавшим после ${MonitorState.FAIL_THRESHOLD} неудачных проверок подряд.",
+            "Нажмите на узел, чтобы увидеть историю за 30 дней или изменить адрес, комментарий и группу. ${if (s.background) "Мониторинг работает и при закрытом приложении." else "Мониторинг работает, пока приложение открыто. Чтобы он шёл и при закрытом, включите «Работать в фоне» в настройках."} Сколько неудач подряд считать падением, задаётся в «Правилах» (сейчас ${s.ruleOf(null).fails}).",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -914,8 +961,10 @@ private fun MonitorEditDialog(s: MonitorState, t: MonTarget) {
     var parentMenu by remember { mutableStateOf(false) }
     val wasWhole = remember(t.id) { s.groupDepends(t.id, t.group ?: "") }
     var wholeGroup by remember(t.id) { mutableStateOf(wasWhole) }
+    var ownRule by remember(t.id) { mutableStateOf(t.rule != null) }
+    var rule by remember(t.id) { mutableStateOf(s.rule(t)) }
     var error by remember(t.id) { mutableStateOf<String?>(null) }
-    fun apply() { error = s.update(t.id, kind, address, port.toIntOrNull() ?: 0, comment, group, parent, wholeGroup.takeIf { it != wasWhole }) }
+    fun apply() { error = s.update(t.id, kind, address, port.toIntOrNull() ?: 0, comment, group, parent, wholeGroup.takeIf { it != wasWhole }, rule.takeIf { ownRule }) }
     AlertDialog(
         onDismissRequest = { s.editing = null },
         title = { Text("Узел") },
@@ -947,6 +996,11 @@ private fun MonitorEditDialog(s: MonitorState, t: MonTarget) {
                 }
                 Text("Если узел виден через другой, например камеры через роутер филиала, укажите его в «Зависит от»: когда роутер упадёт, придёт одно уведомление, а не по одному на каждую камеру.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Своё правило уведомлений", Modifier.weight(1f)); Switch(ownRule, { ownRule = it }) }
+                if (ownRule) AlertRuleFields(rule) { rule = it }
+                else MonTarget.cleanGroup(group).let { g ->
+                    Text("Сейчас как у ${if (g != null && g in s.rules) "группы" else "всех"}: ${s.ruleOf(g).summary}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 error?.let { Text(it, color = Red) }
                 Text("Комментарий виден в списке, в уведомлениях и в отчётах. При смене адреса, порта или типа статистика узла начинается заново.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -954,6 +1008,67 @@ private fun MonitorEditDialog(s: MonitorState, t: MonTarget) {
         },
         confirmButton = { TextButton(onClick = { apply() }) { Text("Сохранить") } },
         dismissButton = { TextButton(onClick = { s.editing = null }) { Text("Отмена") } },
+    )
+}
+
+/** Поля одного правила. */
+@Composable
+private fun AlertRuleFields(r: AlertRule, change: (AlertRule) -> Unit) {
+    val ctx = LocalContext.current
+    @Composable
+    fun Line(title: String, value: Boolean, set: (Boolean) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).padding(end = 8.dp)); Switch(value, set)
+    }
+    ChoiceRow("Неудач", (AlertRule.FAIL_CHOICES + r.fails).distinct().sorted().map { it to "$it" }, r.fails) { change(r.copy(fails = it)) }
+    Line("Предупреждать о долгом отклике", r.slow > 0) { change(r.copy(slow = if (it) 200 else 0)) }
+    if (r.slow > 0) {
+        var text by remember { mutableStateOf("${r.slow}") }
+        OutlinedTextField(text, { v -> text = v.filter(Char::isDigit).take(5); text.toIntOrNull()?.let { change(r.copy(slow = it.coerceIn(1, AlertRule.MAX_SLOW))) } },
+            label = { Text("Дольше, мс") }, singleLine = true, modifier = Modifier.width(140.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+    }
+    Line("Только в эти часы", r.from != null) { change(if (it) r.copy(from = 480, to = 1200) else r.copy(from = null, to = null)) }
+    if (r.from != null && r.to != null) Row(verticalAlignment = Alignment.CenterVertically) {
+        @Composable
+        fun Time(label: String, m: Int, set: (Int) -> Unit) {
+            Text(label)
+            TextButton(onClick = { android.app.TimePickerDialog(ctx, { _, h, min -> set(h * 60 + min) }, m / 60, m % 60, true).show() }) { Text(AlertRule.time(m)) }
+        }
+        Time("С", r.from) { change(r.copy(from = it)) }
+        Time("до", r.to) { change(r.copy(to = it)) }
+    }
+    Line("Только по будням", r.weekdays) { change(r.copy(weekdays = it)) }
+    Line("Сообщать и в тихие часы", r.always) { change(r.copy(always = it)) }
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) { Text("Куда: ${r.channel.title}") }
+        DropdownMenu(menu, { menu = false }) { AlertRule.Channel.entries.forEach { c -> DropdownMenuItem(text = { Text(c.title) }, onClick = { menu = false; change(r.copy(channel = c)) }) } }
+    }
+}
+
+/** Правила уведомлений: общее и для каждой группы. */
+@Composable
+private fun AlertRulesDialog(s: MonitorState) {
+    var group by remember { mutableStateOf("") }
+    val small = MaterialTheme.typography.bodySmall; val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    AlertDialog(
+        onDismissRequest = { s.showRules = false },
+        title = { Text("Правила уведомлений") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (s.hasGroups) ChoiceRow("Для кого", listOf("" to "Все узлы") + s.groups.map { it to it }, group) { group = it }
+                val own = group.isEmpty() || group in s.rules
+                if (group.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Своё правило для группы", Modifier.weight(1f)); Switch(own, { s.setRule(group, if (it) s.ruleOf(null) else null) })
+                }
+                if (own) androidx.compose.runtime.key(group) { AlertRuleFields(s.ruleOf(group)) { s.setRule(group, it) } }
+                else Text("Как у всех: ${s.ruleOf(null).summary}.", color = muted)
+                val special = s.targets.filter { it.rule != null }
+                if (special.isNotEmpty()) Text("Со своим правилом: " + special.joinToString(", ") { it.shortName }, style = small, color = muted)
+                Text("Важнее всего правило узла (нажмите на узел в списке), затем группы, затем общее. Если узел упал не в свои часы и не поднялся, сообщение придёт, когда они начнутся, а в журнале будет настоящее время падения. О медленном отклике сообщаем после ${AlertRule.SLOW_STREAK} таких ответов подряд.", style = small, color = muted)
+                if (!s.notify) Text("Уведомления программы сейчас выключены: включите их в «Настройках» мониторинга.", style = small, color = Orange)
+            }
+        },
+        confirmButton = { TextButton(onClick = { s.showRules = false }) { Text("Готово") } },
     )
 }
 
@@ -978,7 +1093,7 @@ private fun MonitorLogDialog(s: MonitorState) {
                 item {
                     Text(
                         (if (s.outages.isEmpty()) "Падений не было. " else "") +
-                            "Падение записывается после ${MonitorState.FAIL_THRESHOLD} неудачных проверок подряд. «Не более» — узел поднялся, пока мониторинг не работал.",
+                            "Падение записывается после нескольких неудачных проверок подряд (сколько — в «Правилах»). «Не более» — узел поднялся, пока мониторинг не работал.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

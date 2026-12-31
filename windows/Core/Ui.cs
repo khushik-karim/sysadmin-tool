@@ -72,6 +72,14 @@ public static class Ui
         return p;
     }
 
+    /// <summary>Строка, которая в узком окне переносится на следующую.</summary>
+    public static WrapPanel Wrap(double spacing, params Control[] children)
+    {
+        var p = new WrapPanel { ItemSpacing = spacing, LineSpacing = 8 };
+        foreach (var c in children) { c.VerticalAlignment = VerticalAlignment.Center; p.Children.Add(c); }
+        return p;
+    }
+
     /// <summary>Строка: первый элемент растягивается, остальные по размеру.</summary>
     public static Grid Row(double spacing, Control stretch, params Control[] rest)
     {

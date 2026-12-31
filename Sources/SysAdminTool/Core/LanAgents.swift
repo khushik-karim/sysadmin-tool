@@ -1,7 +1,7 @@
 import Foundation
 
 /// Компьютеры с агентом «Скорость LAN»: список, замеры по расписанию и их история.
-/// Работает без окна. Коды и история хранятся только на этом устройстве и в резервную копию не попадают.
+/// Работает без окна. Коды и история хранятся на этом устройстве; в резервную копию коды попадают, только если об этом попросить.
 @MainActor
 final class LanAgents: ObservableObject {
     static let shared = LanAgents()
@@ -74,6 +74,26 @@ final class LanAgents: ObservableObject {
         return nil
     }
 
+    static let needCode = "Нет кода доступа. Нажмите «…», «Изменить» и введите код, который показал агент"
+
+    /// Агенты из резервной копии. Без кода агент добавляется, но мерить не сможет, пока код не введут.
+    func merge(_ list: [Backup.Agent]) -> String {
+        var added = 0, updated = 0, same = 0, bare = 0, touched: [Agent] = []
+        for n in list {
+            var a = find(host: n.host) ?? Agent(name: "", host: n.host, code: "", auto: n.auto)
+            let was = a, known = find(host: n.host) != nil
+            if !n.name.isEmpty { a.name = n.name }
+            if let c = n.code { a.code = c }
+            if a.code.isEmpty { bare += 1 }
+            if known, a == was { same += 1; continue }
+            if let i = agents.firstIndex(where: { $0.id == a.id }) { agents[i] = a; updated += 1 } else { agents.append(a); added += 1 }
+            touched.append(a)
+        }
+        store()
+        Task { await checkLinks(touched) }
+        return Backup.summary(added, updated, same) + (bare > 0 ? ", введите код: \(bare)" : "")
+    }
+
     func remove(_ a: Agent) {
         agents.removeAll { $0.id == a.id }
         history[a.id] = nil; links[a.id] = nil
@@ -121,6 +141,7 @@ final class LanAgents: ObservableObject {
         guard !busy else { return }
         await withTaskGroup(of: (String, Link).self) { g in
             for a in list ?? agents {
+                if a.code.isEmpty { links[a.id] = .failed(Self.needCode); continue }
                 guard let (h, p) = LanSpeedModel.split(a.host) else { continue }
                 g.addTask {
                     await withCheckedContinuation { k in
@@ -145,7 +166,7 @@ final class LanAgents: ObservableObject {
         busy = true; stopped = false
         defer { busy = false; current = nil; live = nil; client = nil; storeHistory(); Task { await checkLinks(agents.filter { links[$0.id] == nil }) } }
         for a in list {
-            guard !stopped, agents.contains(where: { $0.id == a.id }) else { continue }
+            guard !stopped, !a.code.isEmpty, agents.contains(where: { $0.id == a.id }) else { continue }
             current = a.id; live = nil
             var p = await one(a)
             // Другой компьютер мог мерить в то же время.
@@ -202,7 +223,7 @@ final class LanAgents: ObservableObject {
     /// Расписание: идёт, пока работает программа, в том числе без окна.
     func loop() async {
         while !Task.isCancelled {
-            let list = agents.filter(\.auto)
+            let list = agents.filter { $0.auto && !$0.code.isEmpty }
             if every > 0, !list.isEmpty, !busy, !manual, Date().timeIntervalSince(lastRun) >= Double(every) * 3600 {
                 lastRun = Date()
                 await measure(list, retryBusy: true)

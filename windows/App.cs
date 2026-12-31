@@ -90,6 +90,7 @@ public static class ToolList
         new("interference", "Помехи Wi-Fi", "Соседние сети на вашем канале и наблюдение за эфиром: провалы сигнала, обрывы, задержка и потери", MaterialIconKind.AccessPointNetworkOff, "Сеть", () => new InterferenceTool()),
         new("lan", "Сканер LAN / ARP", "Поиск устройств в локальной сети (ping-sweep + ARP-таблица)", MaterialIconKind.Monitor, "Сеть", () => new LanTool()),
         new("netmap", "Карта сети", "Схема локальной сети: роутер и устройства по типам", MaterialIconKind.SitemapOutline, "Сеть", () => new NetMapTool()),
+        new("ipplan", "План IP-адресов", "Какие адреса подсети заняты, свободны и за кем закреплены", MaterialIconKind.ViewGrid, "Сеть", () => new IPPlanTool()),
         new("discovery", "Сервисы в сети", "Принтеры, AirPlay, Chromecast, NAS, умный дом и другие сервисы: Bonjour (mDNS) и UPnP (SSDP)", MaterialIconKind.Cast, "Сеть", () => new DiscoveryTool()),
         new("internet", "Не работает интернет", "Одна кнопка: где обрыв и что делать", MaterialIconKind.Stethoscope, "Диагностика", () => new InetTool()),
         new("ping", "Ping", "Проверка доступности узла, задержки, потерь и джиттера", MaterialIconKind.Pulse, "Диагностика", () => new PingTool()),
@@ -365,7 +366,7 @@ public sealed class MainWindow : Window
         if (TypeCache.TryGetValue(t.Id, out var ty)) return ty;
         ty = t.Id switch
         {
-            "overview" => typeof(OverviewTool), "wifi" => typeof(WifiTool), "lan" => typeof(LanTool), "netmap" => typeof(NetMapTool), "zone" => typeof(ZoneTool), "discovery" => typeof(DiscoveryTool),
+            "overview" => typeof(OverviewTool), "wifi" => typeof(WifiTool), "lan" => typeof(LanTool), "netmap" => typeof(NetMapTool), "ipplan" => typeof(IPPlanTool), "zone" => typeof(ZoneTool), "discovery" => typeof(DiscoveryTool),
             "ping" => typeof(PingTool), "traceroute" => typeof(TraceTool), "mtr" => typeof(MtrTool), "snmp" => typeof(SnmpTool), "speedtest" => typeof(SpeedTestTool), "lanspeed" => typeof(LanSpeedTool), "dhcp" => typeof(DhcpTool), "internet" => typeof(InetTool),
             "monitor" => typeof(MonitorTool), "portscan" => typeof(PortScanTool), "security" => typeof(SecurityTool), "dns" => typeof(DnsTool), "whois" => typeof(WhoisTool),
             "propagation" => typeof(PropagationTool), "http" => typeof(HttpTool), "certs" => typeof(CertsTool), "mail" => typeof(MailTool),

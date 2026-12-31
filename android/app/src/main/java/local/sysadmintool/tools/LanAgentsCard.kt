@@ -116,7 +116,7 @@ private fun AgentRow(s: LanSpeedState, a: LanAgent, edit: () -> Unit, history: (
                 }
             }
         }
-        IconButton({ store.measureNow(listOf(a)) }, enabled = !store.busy && !s.running) { Icon(Icons.Filled.PlayArrow, "Измерить ${a.title}") }
+        IconButton({ store.measureNow(listOf(a)) }, enabled = !store.busy && !s.running && a.code.isNotEmpty()) { Icon(Icons.Filled.PlayArrow, "Измерить ${a.title}") }
         Box {
             IconButton({ menu = true }, enabled = !now) { Icon(Icons.Filled.MoreVert, "Ещё") }
             DropdownMenu(menu, { menu = false }) {

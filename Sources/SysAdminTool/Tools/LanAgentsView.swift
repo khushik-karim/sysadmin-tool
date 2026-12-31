@@ -77,8 +77,8 @@ struct LanAgentsCard: View {
                     }
                     Text(note(a, p)).font(.caption).foregroundStyle(p.low ? Color.orange : .secondary)
                 }
-            } else { Text("замеров нет").foregroundStyle(.secondary) }
-            Button { Task { await store.measure([a]) } } label: { Image(systemName: "play.fill") }.disabled(store.busy || model.running).help("Измерить")
+            } else if a.code.isEmpty { Text("нужен код доступа").foregroundStyle(.orange) } else { Text("замеров нет").foregroundStyle(.secondary) }
+            Button { Task { await store.measure([a]) } } label: { Image(systemName: "play.fill") }.disabled(store.busy || model.running || a.code.isEmpty).help("Измерить")
             Button { details = a } label: { Image(systemName: "chart.xyaxis.line") }.disabled(p == nil).help("История")
             Menu {
                 Button("Изменить…") { editing = a }

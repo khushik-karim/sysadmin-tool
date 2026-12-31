@@ -11,11 +11,12 @@ namespace SysAdminTool.Tools;
 /// <summary>Резервная копия: узлы, имена устройств, сертификаты и WoL одним файлом для всех версий.</summary>
 public sealed class BackupTool : ToolView
 {
-    enum Section { Nodes, Devices, Certs, Wake, Settings }
+    enum Section { Nodes, Devices, Certs, Wake, Plan, Agents, Settings }
     static readonly (Section Id, string Title)[] Sections =
     [
         (Section.Nodes, "Узлы мониторинга"), (Section.Devices, "Устройства сети"), (Section.Certs, "Сроки сертификатов"),
-        (Section.Wake, "Wake-on-LAN"), (Section.Settings, "Настройки мониторинга"),
+        (Section.Wake, "Wake-on-LAN"), (Section.Plan, "План IP-адресов"), (Section.Agents, "Агенты «Скорости LAN»"),
+        (Section.Settings, "Настройки мониторинга"),
     ];
 
     static readonly FilePickerFileType JsonType = new("Резервная копия (JSON)") { Patterns = ["*.json"] };
@@ -24,6 +25,9 @@ public sealed class BackupTool : ToolView
 
     readonly StackPanel _now = Ui.V(8), _restore = Ui.V(10);
     readonly HashSet<Section> _picked = [];
+    /// <summary>Сохранять коды доступа агентов. Не запоминается: каждый раз это решают заново.</summary>
+    bool _withCodes;
+    readonly StackPanel _codes;
 
     static MonitorTool Monitor => MainWindow.Instance!.Get<MonitorTool>();
     static LanTool Lan => MainWindow.Instance!.Get<LanTool>();
@@ -34,8 +38,11 @@ public sealed class BackupTool : ToolView
     {
         var save = Ui.Button("Сохранить в файл…", Save, MaterialIconKind.ContentSave, accent: true);
         save.HorizontalAlignment = HorizontalAlignment.Left;
-        var body = Ui.V(14, Ui.Card("Сохранить", _now, save), Ui.Card("Восстановить", _restore),
-            Ui.Caption("Файл подходит для Windows, macOS и Android. Токен Telegram в него не попадает: на новом устройстве введите его заново. "
+        var warn = Ui.Text("Коды лягут в файл открытым текстом: кто его прочитает, сможет запускать замеры на ваших компьютерах.", 13, Ui.Orange, wrap: true);
+        warn.IsVisible = false;
+        _codes = Ui.V(4, Ui.Check("Сохранить и коды доступа агентов", false, v => { _withCodes = v; warn.IsVisible = v; Shown(); }), warn);
+        var body = Ui.V(14, Ui.Card("Сохранить", _now, _codes, save), Ui.Card("Восстановить", _restore),
+            Ui.Caption("Файл подходит для Windows, macOS, Android, iPhone и iPad. Токен Telegram в него не попадает: на новом устройстве введите его заново. Коды агентов попадают, только если отметить это при сохранении. "
                 + "Журнал падений и история проверок тоже остаются здесь. В файле есть адреса, имена и MAC-адреса вашей сети, храните его как рабочий документ."));
         body.MaxWidth = 680;
         body.HorizontalAlignment = HorizontalAlignment.Left;
@@ -46,30 +53,36 @@ public sealed class BackupTool : ToolView
     public override void Shown()
     {
         _now.Children.Clear();
+        _codes.IsVisible = LanAgents.List.Count > 0;
         var b = Collect();
         foreach (var (id, title) in Sections) _now.Children.Add(Ui.Kv(title, Summary(b, id), 190, mono: false));
     }
 
-    static Backup Collect() => new()
+    Backup Collect() => new()
     {
         Nodes = Monitor.BackupRows(),
         Devices = Lan.BackupDevices(),
         Certs = Certs.BackupCerts(),
         Wakes = Wol.BackupDevices(),
         Settings = new(Monitor.IntervalSeconds, Monitor.NotifyOn, QuietHours.On, QuietHours.From, QuietHours.To, Certs.NotifyOn),
+        Rules = new(Monitor.Rules), Plan = [.. IPPlan.Entries], Pools = [.. IPPlan.Pools],
+        Agents = LanAgents.List.Select(a => new Backup.Agent(a.Host, a.Name, a.Auto, _withCodes && !string.IsNullOrEmpty(a.Code) ? a.Code : null)).ToList(),
     };
 
     static string Summary(Backup b, Section s)
     {
         if (s == Section.Settings) return b.Settings.IsEmpty ? "нет" : "интервал, уведомления, тихие часы";
-        if (s != Section.Devices) return $"{(s == Section.Nodes ? b.Nodes.Count : s == Section.Certs ? b.Certs.Count : b.Wakes.Count)}";
+        if (s == Section.Nodes) return $"{b.Nodes.Count}" + (b.Rules.Count + b.Nodes.Count(n => n.Rule != null) is > 0 and var r ? $", правил уведомлений {r}" : "");
+        if (s == Section.Plan) return $"{b.Plan.Count}" + (b.Plan.Count(e => e.Reserved) is > 0 and var k ? $", закреплено {k}" : "");
+        if (s == Section.Agents) return b.Agents.Count == 0 ? "0" : $"{b.Agents.Count}" + (b.Agents.Any(a => a.Code != null) ? ", с кодами" : ", без кодов");
+        if (s != Section.Devices) return $"{(s == Section.Certs ? b.Certs.Count : b.Wakes.Count)}";
         var named = b.Devices.Count(d => d.Label != null || d.Note != null || d.Kind != null);
         return $"{b.Devices.Count}" + (named > 0 ? $", подписано {named}" : "");
     }
 
     static bool Has(Backup b, Section s) => s switch
     {
-        Section.Nodes => b.Nodes.Count + b.NodeErrors.Count > 0, Section.Devices => b.Devices.Count > 0, Section.Certs => b.Certs.Count > 0,
+        Section.Nodes => b.Nodes.Count + b.NodeErrors.Count + b.Rules.Count > 0, Section.Plan => b.Plan.Count + b.Pools.Count > 0, Section.Agents => b.Agents.Count > 0, Section.Devices => b.Devices.Count > 0, Section.Certs => b.Certs.Count > 0,
         Section.Wake => b.Wakes.Count > 0, _ => !b.Settings.IsEmpty,
     };
 
@@ -149,7 +162,12 @@ public sealed class BackupTool : ToolView
             string text;
             switch (id)
             {
-                case Section.Nodes: text = Monitor.Merge(b.Nodes, b.NodeErrors, restoring: true); break;
+                case Section.Nodes: 
+                    text = b.Nodes.Count + b.NodeErrors.Count == 0 ? "Правила применены" : Monitor.Merge(b.Nodes, b.NodeErrors, restoring: true);
+                    Monitor.MergeRules(b.Rules);
+                    break;
+                case Section.Plan: text = IPPlan.Merge(b.Plan, b.Pools); break;
+                case Section.Agents: text = LanAgents.Merge(b.Agents); break;
                 case Section.Devices: text = Lan.Merge(b.Devices); break;
                 case Section.Certs: text = Certs.Merge(b.Certs); break;
                 case Section.Wake: text = Wol.Merge(b.Wakes); break;

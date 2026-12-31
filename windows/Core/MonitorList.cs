@@ -10,7 +10,8 @@ namespace SysAdminTool.Core;
 /// </summary>
 public static class MonitorList
 {
-    public sealed record Row(MonitorTool.Kind Kind, string Address, int Port, string? Comment, string? Group, string? Parent, bool Paused = false);
+    public sealed record Row(MonitorTool.Kind Kind, string Address, int Port, string? Comment, string? Group, string? Parent, bool Paused = false,
+        AlertRule? Rule = null);
 
     public const int MaxRows = 1000;
     public const int MaxBytes = 2_000_000;

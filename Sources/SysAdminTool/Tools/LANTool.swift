@@ -133,6 +133,7 @@ final class LANModel: ObservableObject {
             for await (mac, name) in g { r[mac] = name }
             return r
         }
+        IPPlan.shared.observe(list.map { .init(ip: $0.ip, mac: $0.mac, host: names[$0.mac] ?? "") })
         let now = Date()
         var fresh: [KnownDevice] = []
         for e in list where Self.validMAC(e.mac) {
@@ -367,6 +368,7 @@ final class LANModel: ObservableObject {
                 self.hosts[i].alive = true
                 alive += 1
             }
+            IPPlan.shared.observe(self.hosts.filter(\.alive).map { .init(ip: $0.ip, mac: $0.mac, host: $0.hostname) })
             self.status = "Найдено устройств в \(self.subnet): \(alive)" + self.proxyNote
             self.sweeping = false
         }

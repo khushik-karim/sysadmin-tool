@@ -63,6 +63,7 @@ public sealed class LanAgentsCard : UserControl
         var name = Ui.V(1, Ui.Text(a.Title), Ui.Text(a.Host, 11, Ui.Secondary, mono: true));
         Control value;
         if (now) { var live = Ui.Text("подключаюсь…", 13, Ui.Secondary); _live[a.Id] = live; value = live; }
+        else if (p == null && string.IsNullOrEmpty(a.Code)) value = Ui.Text("нужен код доступа", 13, Ui.Orange);
         else if (p == null) value = Ui.Text("замеров нет", 13, Ui.Secondary);
         else
         {
@@ -92,7 +93,7 @@ public sealed class LanAgentsCard : UserControl
         Item("Удалить…", () => Remove(a));
         more.Flyout = menu;
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 10 };
-        var buttons = Ui.H(4, Icon(MaterialIconKind.Play, "Измерить", () => _ = LanAgents.Measure([a]), !LanAgents.Busy && !LanAgents.Manual), Icon(MaterialIconKind.ChartLine, "История", () => History(a), p != null), more);
+        var buttons = Ui.H(4, Icon(MaterialIconKind.Play, "Измерить", () => _ = LanAgents.Measure([a]), !LanAgents.Busy && !LanAgents.Manual && !string.IsNullOrEmpty(a.Code)), Icon(MaterialIconKind.ChartLine, "История", () => History(a), p != null), more);
         Control[] cells = [dot, name, value, buttons];
         for (var i = 0; i < cells.Length; i++) { Grid.SetColumn(cells[i], i); cells[i].VerticalAlignment = VerticalAlignment.Center; g.Children.Add(cells[i]); }
         return new Border { Child = g, BorderBrush = Ui.CardBorder, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 7) };

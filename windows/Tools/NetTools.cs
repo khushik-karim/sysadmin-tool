@@ -272,6 +272,7 @@ public sealed class LanTool : ToolView
     /// <summary>Список устройств или история изменились.</summary>
     public event Action? Changed;
     public void Scan() { if (_cts == null) Start(); }
+    public void Scan(string subnet) { if (_cts == null) { _subnet.Text = subnet; Start(); } }
     public void Stop() => _cts?.Cancel();
     public string? Label(string? mac) => mac != null && _history.TryGetValue(mac, out var k) ? k.Label : null;
     public string? Note(string? mac) => mac != null && _history.TryGetValue(mac, out var k) ? k.Note : null;
@@ -399,6 +400,7 @@ public sealed class LanTool : ToolView
         await Task.Delay(50);
         if (_cts != cts) return;
         Remember();
+        IPPlan.Observe(_hosts.Select(h => (h.Ip, h.Mac, h.Name)));
         _status.Text = $"Найдено устройств: {_hosts.Count} за {sw.Elapsed.TotalSeconds.F(1)} с" +
                        (_newKeys.Count > 0 ? $" · новых: {_newKeys.Count}" : "");
         _cts = null;
@@ -447,6 +449,7 @@ public sealed class LanTool : ToolView
             fresh.Add(_history[mac] = new Known { Key = mac, Ip = ip, Mac = mac, Name = names.GetValueOrDefault(mac), First = now, Last = now });
             if (mark) _newKeys.Add(mac);
         }
+        IPPlan.Observe(list.Select(x => (x.Key, (string?)x.Value, names.GetValueOrDefault(x.Value))));
         SaveHistory();
         Render();
         return fresh;

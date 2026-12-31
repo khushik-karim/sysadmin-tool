@@ -13,6 +13,8 @@ enum MonitorList {
         var parent: String?
         /// Пауза без срока: есть только в резервной копии.
         var paused = false
+        /// Своё правило уведомлений: тоже только в резервной копии.
+        var rule: AlertRule?
     }
 
     struct Parsed {

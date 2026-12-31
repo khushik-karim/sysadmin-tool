@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - Навигация
 
 enum Tool: String, CaseIterable, Identifiable, Hashable {
-    case overview, wifi, heatmap, interference, lan, netmap, discovery
+    case overview, wifi, heatmap, interference, lan, netmap, ipplan, discovery
     case internet, ping, traceroute, mtr, speedtest, lanspeed, monitor, snmp, dhcp, portscan, security
     case dns, whois, propagation, zone, http, certs, mail, dnsbl
     case ipcalc, wol, converters, knowledge, configs, backup
@@ -76,7 +76,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
 
     #if os(iOS)
     /// iPhone не показывает программам соседние сети Wi-Fi и силу сигнала и не умеет запускать ssh, поэтому этих инструментов нет.
-    static let allCases: [Tool] = [.overview, .lan, .netmap, .discovery, .internet, .ping, .traceroute, .mtr, .speedtest, .lanspeed, .monitor, .snmp, .portscan, .security,
+    static let allCases: [Tool] = [.overview, .lan, .netmap, .ipplan, .discovery, .internet, .ping, .traceroute, .mtr, .speedtest, .lanspeed, .monitor, .snmp, .portscan, .security,
                                    .dns, .whois, .propagation, .zone, .http, .certs, .mail, .dnsbl, .ipcalc, .wol, .converters, .knowledge, .backup]
     #endif
 
@@ -88,6 +88,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .interference: "Помехи Wi-Fi"
         case .lan: "Сканер LAN / ARP"
         case .netmap: "Карта сети"
+        case .ipplan: "План IP-адресов"
         case .discovery: "Сервисы в сети"
         case .ping: "Ping"
         case .traceroute: "Traceroute"
@@ -124,6 +125,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
         case .heatmap: "square.grid.3x3.fill"
         case .interference: "waveform.badge.exclamationmark"
         case .lan: "desktopcomputer"
+        case .ipplan: "square.grid.4x3.fill"
         case .netmap: "point.3.connected.trianglepath.dotted"
         case .discovery: "bonjour"
         case .ping: "waveform.path.ecg"
@@ -156,7 +158,7 @@ enum Tool: String, CaseIterable, Identifiable, Hashable {
 
     var section: String {
         switch self {
-        case .overview, .wifi, .heatmap, .interference, .lan, .netmap, .discovery: "Сеть"
+        case .overview, .wifi, .heatmap, .interference, .lan, .netmap, .ipplan, .discovery: "Сеть"
         case .internet, .ping, .traceroute, .mtr, .portscan, .security, .monitor, .snmp, .speedtest, .lanspeed, .dhcp: "Диагностика"
         case .dns, .whois, .http, .mail, .propagation, .zone, .dnsbl, .certs: "DNS и веб"
         case .ipcalc, .wol, .converters, .knowledge, .configs, .backup: "Утилиты"
@@ -385,6 +387,7 @@ struct ContentView: View {
         case .dnsbl: DNSBLView(model: m.dnsbl)
         case .propagation: PropagationView(model: m.propagation)
         case .netmap: NetMapView(model: m.netmap, lan: m.lan)
+        case .ipplan: IPPlanView(lan: m.lan)
         case .zone: ZoneView(model: m.zone)
         }
     }

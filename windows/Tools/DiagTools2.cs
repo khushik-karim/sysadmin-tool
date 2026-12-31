@@ -286,7 +286,7 @@ public static class QuietHours
     public static int To { get => (int)Prefs.Long("monitor.quiet.to", 7 * 60); set => Prefs.SetLong("monitor.quiet.to", value); }
 
     public static bool Active => On && Contains((int)DateTime.Now.TimeOfDay.TotalMinutes, From, To);
-    static bool Contains(int m, int from, int to) => from <= to ? m >= from && m < to : m >= from || m < to;
+    internal static bool Contains(int m, int from, int to) => from <= to ? m >= from && m < to : m >= from || m < to;
 }
 
 public sealed partial class MonitorTool : ToolView
@@ -306,6 +306,8 @@ public sealed partial class MonitorTool : ToolView
         public DateTime? PausedUntil;
         /// <summary>Узел, через который виден этот (роутер филиала). Пока тот лежит, об этом не сообщаем.</summary>
         public string? Parent;
+        /// <summary>Своё правило уведомлений (null — как у группы или общее).</summary>
+        public AlertRule? Rule;
         /// <summary>Комментарий, а без него адрес: «Роутер офиса».</summary>
         [System.Text.Json.Serialization.JsonIgnore]
         public string ShortName => Comment ?? Label;
@@ -370,11 +372,12 @@ public sealed partial class MonitorTool : ToolView
         public string? Cause;       // недоступен из-за этого узла
         public bool Held;           // лежал вместе с узлом, от которого зависит
         public DateTime? FreeSince; // когда тот узел поднялся
+        public int SlowRun, OkRun;  // медленных и нормальных ответов подряд
+        public bool SlowAlerted;    // о медленном отклике уже сообщили
         public void Free() { Cause = null; Held = false; FreeSince = null; }
         public double? Uptime => Checks > 0 ? Successes * 100.0 / Checks : null;
     }
 
-    const int FailThreshold = 2;
     const int MaxComment = 200;
     const int MaxGroup = 60;
     const int MaxOutages = 500;
@@ -449,7 +452,7 @@ public sealed partial class MonitorTool : ToolView
         var export = new MenuItem { Header = "Экспорт в файл…" };
         export.Click += (_, _) => ExportList();
         list.Flyout = new MenuFlyout { Items = { import, export } };
-        _run = new Ui.RunButton("Начать мониторинг", "Стоп", Start, Stop);
+        _run = new Ui.RunButton("Начать", "Стоп", Start, Stop);
         var intervalIdx = Math.Max(0, Array.IndexOf(Intervals, _interval));
         _intervalBox = Ui.Combo(["10 с", "30 с", "1 мин", "5 мин"], intervalIdx, i => { _interval = Intervals[i]; Prefs.SetLong("monitor.interval", _interval); }, 100);
         UpdateLogButton();
@@ -458,13 +461,15 @@ public sealed partial class MonitorTool : ToolView
         log.Click += (_, _) => ShowLog();
         var settings = Ui.Button("Настройки", ShowSettings, MaterialIconKind.CogOutline);
         ToolTip.SetTip(settings, "Уведомления, работа в фоне и автозапуск");
+        var rules = Ui.Button("Правила", ShowRules, MaterialIconKind.BellOutline);
+        ToolTip.SetTip(rules, "Когда и куда сообщать: для всех узлов, для группы или для одного узла");
         var month = Ui.Button("Отчёт", ShowMonth, MaterialIconKind.FileChartOutline);
         ToolTip.SetTip(month, "Доступность узлов за месяц: проценты, падения и простой. Сохраняется в PDF");
         var top = Ui.V(12,
             Ui.Row(8, _address, _kind, _port, _comment, Ui.H(2, _group, _groupPick), Ui.Button("Добавить", Add, MaterialIconKind.Plus)),
-            Ui.Row(12, Ui.H(14, _run,
+            Ui.Row(12, Ui.Wrap(10, _run,
                     Ui.H(6, Ui.Caption("Интервал"), _intervalBox),
-                    settings, log, month, list),
+                    settings, rules, log, month, list),
                 _last),
             Ui.Columns(8, _count, _up, _down, _state));
         top.Margin = new Thickness(0, 0, 0, 12);
@@ -612,7 +617,7 @@ public sealed partial class MonitorTool : ToolView
         foreach (var t in items)
         {
             t.PausedUntil = minutes is { } m ? DateTime.Now.AddMinutes(m) : DateTime.MaxValue;
-            if (_status.TryGetValue(t.Id, out var s)) { s.Up = null; s.LastMs = null; s.LastError = null; s.FailStreak = 0; s.AlertedDown = false; s.Free(); }
+            if (_status.TryGetValue(t.Id, out var s)) { s.Up = null; s.LastMs = null; s.LastError = null; s.FailStreak = 0; s.AlertedDown = false; s.SlowRun = s.OkRun = 0; s.SlowAlerted = false; s.Free(); }
             CloseOutage(t.Id, Mark.Stopped);
         }
         Save();
@@ -736,13 +741,13 @@ public sealed partial class MonitorTool : ToolView
             if (_targets.Find(t => t.Kind == r.Kind && t.Port == r.Port && string.Equals(t.Address, r.Address, StringComparison.OrdinalIgnoreCase)) is { } old)
             {
                 nodes.Add(old);
-                var (c, g) = (r.Comment ?? old.Comment, group ?? old.Group);
-                if (c == old.Comment && g == old.Group) { same++; untouched.Add(old); continue; }
-                (old.Comment, old.Group) = (c, g);
+                var (c, g, x) = (r.Comment ?? old.Comment, group ?? old.Group, r.Rule ?? old.Rule);
+                if (c == old.Comment && g == old.Group && x == old.Rule) { same++; untouched.Add(old); continue; }
+                (old.Comment, old.Group, old.Rule) = (c, g, x);
                 updated++;
                 continue;
             }
-            var n = new Target { Kind = r.Kind, Address = r.Address, Port = r.Port, Comment = r.Comment, Group = group, PausedUntil = r.Paused ? DateTime.MaxValue : null };
+            var n = new Target { Kind = r.Kind, Address = r.Address, Port = r.Port, Comment = r.Comment, Group = group, PausedUntil = r.Paused ? DateTime.MaxValue : null, Rule = r.Rule };
             _targets.Add(n);
             added.Add(n);
             nodes.Add(n);
@@ -768,7 +773,7 @@ public sealed partial class MonitorTool : ToolView
     public int IntervalSeconds => _interval;
     public bool NotifyOn => _notify;
     public List<MonitorList.Row> BackupRows() => Sections().SelectMany(s => s.Items)
-        .Select(t => new MonitorList.Row(t.Kind, t.Address, t.Port, t.Comment, t.Group, Find(t.Parent)?.Label, t.PausedUntil is { Year: 9999 })).ToList();
+        .Select(t => new MonitorList.Row(t.Kind, t.Address, t.Port, t.Comment, t.Group, Find(t.Parent)?.Label, t.PausedUntil is { Year: 9999 }, t.Rule)).ToList();
 
     public void Apply(int? interval, bool? notify)
     {
@@ -791,7 +796,7 @@ public sealed partial class MonitorTool : ToolView
     void UpdateHint() => _hint.Text = (BackgroundMode.Enabled
         ? "Мониторинг работает и с закрытым окном: значок в трее."
         : "Мониторинг работает, пока приложение открыто. Чтобы он шёл и с закрытым окном, включите «Работать в фоне» в настройках.")
-        + " Узел считается упавшим после 2 неудачных проверок подряд. Нажмите на столбик «История», чтобы увидеть графики за 30 дней.";
+        + $" Сколько неудач подряд считать падением, задаётся в «Правилах» (сейчас {RuleOf((string?)null).Fails}). Нажмите на столбик «История», чтобы увидеть графики за 30 дней.";
 
     /// <summary>Уведомления, работа в фоне и автозапуск.</summary>
     void ShowSettings()
@@ -937,6 +942,15 @@ public sealed partial class MonitorTool : ToolView
         whole.IsVisible = mates.Count > 0;
         whole.Margin = new Thickness(110, 0, 0, 0);
         group.TextChanged += (_, _) => whole.IsVisible = GroupMates(t, group.Text).Count > 0;
+        var rule = RuleOf(t);
+        var ruleFields = RuleFields(rule, r => rule = r);
+        var ruleHint = Ui.Caption("");
+        void RuleHint() { var g = CanonicalGroup(group.Text); ruleHint.Text = $"Сейчас как у {(g != null && _rules.ContainsKey(g) ? "группы" : "всех")}: {RuleOf(g).Summary}."; }
+        var ownRule = Ui.Check("Своё правило уведомлений", t.Rule != null, v => { ruleFields.IsVisible = v; ruleHint.IsVisible = !v; });
+        (ruleFields.IsVisible, ruleHint.IsVisible) = (t.Rule != null, t.Rule == null);
+        ruleFields.Margin = ruleHint.Margin = new Thickness(28, 0, 0, 0);
+        group.TextChanged += (_, _) => RuleHint();
+        RuleHint();
         var error = Ui.Text("", 13, Ui.Red, wrap: true);
         error.IsVisible = false;
         Control Line(string key, Control c) => new Grid
@@ -960,6 +974,7 @@ public sealed partial class MonitorTool : ToolView
             if (kind != Kind.Http) a = Validator.Host(a)!;
             t.Comment = Target.Clean(comment.Text);
             t.Group = CanonicalGroup(group.Text);
+            t.Rule = ownRule.IsChecked == true ? rule : null;
             t.Parent = parentBox.SelectedIndex > 0 && _targets.Contains(parents[parentBox.SelectedIndex - 1]) ? parents[parentBox.SelectedIndex - 1].Id : null;
             if (whole.IsVisible && whole.IsChecked == true != wasWhole) BindGroup(t, !wasWhole);
             if (kind != t.Kind || a != t.Address || p != t.Port)
@@ -983,12 +998,109 @@ public sealed partial class MonitorTool : ToolView
         w.Content = Ui.V(10,
             Ui.Headline("Узел"),
             Line("Проверка", kindBox), Line("Адрес", address), portLine, Line("Комментарий", comment), Line("Группа", Ui.Row(4, group, GroupPicker(group))),
-            Line("Зависит от", parentBox), whole,
+            Line("Зависит от", parentBox), whole, ownRule, ruleFields, ruleHint,
             error,
             Ui.Caption("Если узел виден через другой, например камеры через роутер филиала, укажите его в «Зависит от»: когда роутер упадёт, придёт одно уведомление, а не по одному на каждую камеру."),
             Ui.Caption("Комментарий виден в списке, в уведомлениях и в отчётах. При смене адреса, порта или типа статистика узла начинается заново."),
             buttons).Also(v => v.Margin = new Thickness(18));
         ShowDialog(w);
+    }
+
+    // ---------- Правила уведомлений ----------
+
+    public sealed class GroupRule { public string Group = ""; public AlertRule Rule = new(); }
+    /// <summary>Правила групп; пустое имя — общее правило.</summary>
+    readonly Dictionary<string, AlertRule> _rules = Prefs.List<GroupRule>("monitor.rules").DistinctBy(x => x.Group).ToDictionary(x => x.Group, x => x.Rule);
+    public IReadOnlyDictionary<string, AlertRule> Rules => _rules;
+
+    AlertRule RuleOf(Target t) => t.Rule ?? RuleOf(t.Group);
+    /// <summary>Правило для узлов группы без своих.</summary>
+    AlertRule RuleOf(string? group) => (group != null ? _rules.GetValueOrDefault(group) : null) ?? _rules.GetValueOrDefault("") ?? new AlertRule();
+
+    /// <summary>null — убрать правило группы. Пустое имя — общее правило.</summary>
+    void SetRule(string group, AlertRule? r) { if (r == null) _rules.Remove(group); else _rules[group] = r; SaveRules(); }
+
+    void SaveRules()
+    {
+        Prefs.SetList("monitor.rules", _rules.Select(x => new GroupRule { Group = x.Key, Rule = x.Value }).ToList());
+        UpdateHint();
+        Render();
+    }
+
+    /// <summary>Правила групп из резервной копии.</summary>
+    public void MergeRules(Dictionary<string, AlertRule> list)
+    {
+        foreach (var (g, r) in list) _rules[CanonicalGroup(g) ?? ""] = r;
+        if (list.Count > 0) SaveRules();
+    }
+
+    /// <summary>Поля одного правила.</summary>
+    static StackPanel RuleFields(AlertRule rule, Action<AlertRule> changed)
+    {
+        void Set(AlertRule r) { rule = r; changed(r); }
+        var fails = AlertRule.FailChoices.Append(rule.Fails).Distinct().Order().ToList();
+        var failBox = Ui.Combo(fails.Select(n => n == 1 ? "первую неудачу" : $"{n} неудач{(n < 5 ? "и" : "")} подряд"), fails.IndexOf(rule.Fails), i => Set(rule with { Fails = fails[i] }), 190);
+        var slow = Ui.Field("мс", $"{(rule.Slow > 0 ? rule.Slow : 200)}", 80);
+        slow.MaxLength = 5;
+        int Ms() => int.TryParse(slow.Text, out var n) ? Math.Clamp(n, 1, AlertRule.MaxSlow) : 200;
+        slow.TextChanged += (_, _) => { if (rule.Slow > 0) Set(rule with { Slow = Ms() }); };
+        var slowBox = Ui.H(6, slow, Ui.Text("мс"));
+        slowBox.IsVisible = rule.Slow > 0;
+        var times = Enumerable.Range(0, 48).Select(i => AlertRule.Time(i * 30)).ToList();
+        int from = rule.From ?? 480, to = rule.To ?? 1200;
+        var hours = Ui.H(8, Ui.Combo(times, from / 30, i => { from = i * 30; Set(rule with { From = from }); }, 95), Ui.Text("до"), Ui.Combo(times, to / 30, i => { to = i * 30; Set(rule with { To = to }); }, 95));
+        hours.IsVisible = rule.From != null;
+        var channels = Enum.GetValues<AlertChannel>();
+        return Ui.V(8,
+            Ui.H(8, Ui.Text("Считать падением"), failBox),
+            Ui.H(8, Ui.Check("Предупреждать, если отклик дольше", rule.Slow > 0, v => { slowBox.IsVisible = v; Set(rule with { Slow = v ? Ms() : 0 }); }), slowBox),
+            Ui.H(8, Ui.Check("Только в эти часы", rule.From != null, v => { hours.IsVisible = v; Set(rule with { From = v ? from : null, To = v ? to : null }); }), hours),
+            Ui.Check("Только по будням", rule.Weekdays, v => Set(rule with { Weekdays = v })),
+            Ui.Check("Сообщать и в тихие часы", rule.Always, v => Set(rule with { Always = v })),
+            Ui.H(8, Ui.Text("Куда"), Ui.Combo(channels.Select(AlertRule.Title), Array.IndexOf(channels, rule.Channel), i => Set(rule with { Channel = channels[i] }), 230)));
+    }
+
+    /// <summary>Правила уведомлений: общее и для каждой группы.</summary>
+    void ShowRules()
+    {
+        var w = Dialog("Правила уведомлений", 520);
+        w.SizeToContent = SizeToContent.Height;
+        w.CanResize = false;
+        var body = Ui.V(10);
+        var groups = Groups.ToList();
+        void Fill(string group)
+        {
+            body.Children.Clear();
+            if (group.Length > 0)
+                body.Children.Add(Ui.Check("Своё правило для группы", _rules.ContainsKey(group), v => { SetRule(group, v ? RuleOf((string?)null) : null); Ui.Post(() => Fill(group)); }));
+            if (group.Length == 0 || _rules.ContainsKey(group)) body.Children.Add(RuleFields(RuleOf(group), r => SetRule(group, r)));
+            else body.Children.Add(Ui.Text($"Как у всех: {RuleOf((string?)null).Summary}.", 13, Ui.Secondary, wrap: true));
+        }
+        Fill("");
+        var who = Ui.Combo(groups.Select(g => $"Группа «{g}»").Prepend("Все узлы"), 0, i => Fill(i == 0 ? "" : groups[i - 1]), 260);
+        var own = _targets.Where(t => t.Rule != null).Select(t => t.ShortName).ToList();
+        var ok = Ui.Button("Готово", () => w.Close(), accent: true);
+        ok.HorizontalAlignment = HorizontalAlignment.Right;
+        w.Content = Ui.V(14, Ui.Headline("Правила уведомлений"), Ui.H(8, Ui.Text("Для кого"), who), body,
+            own.Count > 0 ? Ui.Caption("Со своим правилом: " + string.Join(", ", own)) : null,
+            Ui.Caption($"Важнее всего правило узла (кнопка «Изменить»), затем группы, затем общее. Если узел упал не в свои часы и не поднялся, сообщение придёт, когда они начнутся, а в журнале будет настоящее время падения. О медленном отклике сообщаем после {AlertRule.SlowStreak} таких ответов подряд."),
+            _notify ? null : Ui.Text("Уведомления программы сейчас выключены: включите их в «Настройках» мониторинга.", 13, Ui.Orange, wrap: true), ok).Also(v => v.Margin = new Thickness(18));
+        ShowDialog(w);
+    }
+
+    /// <summary>Узел отвечает, но долго: сообщаем один раз и ещё раз, когда отклик вернулся в норму.</summary>
+    void CheckSlow(Target t)
+    {
+        if (_status.GetValueOrDefault(t.Id) is not { Up: true } s) return;
+        var r = RuleOf(t);
+        if (s.SlowAlerted && r.Slow == 0) { s.SlowAlerted = false; return; }
+        var start = !s.SlowAlerted && r.Slow > 0 && s.SlowRun >= AlertRule.SlowStreak;
+        if ((!start && !(s.SlowAlerted && s.OkRun >= AlertRule.SlowStreak)) || r.Silent) return;
+        s.SlowAlerted = start;
+        var title = (start ? "Медленно отвечает: " : "Отклик снова в норме: ") + t.FullLabel;
+        var body = $"{(s.LastMs ?? 0).F(0)} мс, порог {r.Slow} мс";
+        if (_notify && r.ToDevice) Notifier.Send(title, body);
+        Telegram.Note((start ? "🟠 " : "🟢 ") + title + "\n" + body, r);
     }
 
     // ---------- Журнал падений ----------
@@ -998,7 +1110,7 @@ public sealed partial class MonitorTool : ToolView
         // Запись могла остаться с прошлого запуска: узел всё это время лежал.
         if (_outages.Any(o => o.TargetId == t.Id && o.End == null)) return;
         _outages.Add(new Outage { TargetId = t.Id, Label = t.Label, Comment = t.Comment, Reason = reason, Start = since });
-        Telegram.Down(_outages[^1], t.Group, behind);
+        Telegram.Down(_outages[^1], t.Group, behind, RuleOf(t));
         if (_outages.Count > MaxOutages) _outages.RemoveRange(0, _outages.Count - MaxOutages);
         SaveLog();
     }
@@ -1008,7 +1120,7 @@ public sealed partial class MonitorTool : ToolView
         if (_outages.FindLast(o => o.TargetId == id && o.End == null) is not { } o) return;
         o.End = DateTime.Now;
         o.Mark = mark;
-        if (mark != Mark.Stopped) Telegram.Up(o, _targets.Find(t => t.Id == id)?.Group);
+        if (mark != Mark.Stopped && _targets.Find(t => t.Id == id) is { } t) Telegram.Up(o, t.Group, RuleOf(t));
         SaveLog();
     }
 
@@ -1088,7 +1200,7 @@ public sealed partial class MonitorTool : ToolView
             SaveLog();
             Fill();
         };
-        var head = Ui.Row(10, Ui.Caption($"Падение записывается после {FailThreshold} неудачных проверок подряд; начало — время первой из них. «Не более» — узел поднялся, пока мониторинг не работал. Хранятся последние {MaxOutages} записей."), clear);
+        var head = Ui.Row(10, Ui.Caption($"Падение записывается после нескольких неудачных проверок подряд (сколько — в «Правилах»); начало — время первой из них. «Не более» — узел поднялся, пока мониторинг не работал. Хранятся последние {MaxOutages} записей."), clear);
         head.Margin = new Thickness(0, 0, 0, 10);
         DockPanel.SetDock(head, Dock.Top);
         w.Content = new DockPanel { Margin = new Thickness(16), Children = { head, table } };
@@ -1193,6 +1305,7 @@ public sealed partial class MonitorTool : ToolView
         MonitorHistory.Record(t.Id, ms);
         if (!_status.TryGetValue(t.Id, out var s)) _status[t.Id] = s = new Status();
         var now = DateTime.Now;
+        var rule = RuleOf(t);
         // Был ли перерыв в проверках (перезапуск, пауза, сон компьютера).
         var gap = s.LastCheck is not { } lc || (now - lc).TotalSeconds > _interval * 2 + 60;
         s.LastCheck = now;
@@ -1200,13 +1313,14 @@ public sealed partial class MonitorTool : ToolView
         s.History.Add(ms);
         if (s.History.Count > 40) s.History.RemoveAt(0);
         s.LastMs = ms; s.LastError = err;
+        if (ms != null && rule.Slow > 0 && ms > rule.Slow) { s.SlowRun++; s.OkRun = 0; } else { s.SlowRun = 0; s.OkRun = ms == null ? 0 : s.OkRun + 1; }
         if (ms != null)
         {
             s.Successes++; s.FailStreak = 0; s.Free();
             CloseOutage(t.Id, gap ? Mark.Approx : Mark.None);
             if (s.Up != true)
             {
-                if (s.AlertedDown && _notify && !QuietHours.Active) Notifier.Send($"Снова доступен: {t.FullLabel}", $"Был недоступен {Fmt.Duration(now - s.Since)}");
+                if (s.AlertedDown && _notify && rule.ToDevice && !rule.Silent) Notifier.Send($"Снова доступен: {t.FullLabel}", $"Был недоступен {Fmt.Duration(now - s.Since)}");
                 s.Up = true; s.Since = now; s.AlertedDown = false;
             }
         }
@@ -1214,7 +1328,7 @@ public sealed partial class MonitorTool : ToolView
         {
             s.FailStreak++;
             if (s.FailStreak == 1) s.FailSince = now;
-            if (s.Up == null || (s.Up == true && s.FailStreak >= FailThreshold)) { s.Up = false; s.Since = now; }
+            if (s.Up == null || (s.Up == true && s.FailStreak >= rule.Fails)) { s.Up = false; s.Since = now; }
         }
         Render();
     }
@@ -1223,8 +1337,10 @@ public sealed partial class MonitorTool : ToolView
     void Settle()
     {
         var now = DateTime.Now;
+        foreach (var t in _targets.Where(t => !t.Paused)) CheckSlow(t);
         foreach (var t in _targets.Where(t => !t.Paused))
         {
+            var rule = RuleOf(t);
             if (_status.GetValueOrDefault(t.Id) is not { Up: false, AlertedDown: false } s) continue;
             if (RootCause(t) is { } c)
             {
@@ -1241,12 +1357,13 @@ public sealed partial class MonitorTool : ToolView
                 s.Held = false;
             }
             // В тихие часы ждём: если узел не поднимется до их конца, падение запишется тогда, с настоящим началом.
-            if (s.FailStreak < FailThreshold || QuietHours.Active) continue;
+            if (s.FailStreak < rule.Fails || rule.Silent) continue;
             s.AlertedDown = true;
+            s.SlowAlerted = false;
             var reason = s.LastError ?? "нет ответа";
             var behind = _targets.Count(x => !x.Paused && _status.GetValueOrDefault(x.Id) is { FailStreak: > 0, AlertedDown: false } && Depends(x, t.Id));
             OpenOutage(t, s.FailSince, reason, behind);
-            if (_notify) Notifier.Send($"Недоступен: {t.FullLabel}", reason + (behind > 0 ? $". За ним недоступны ещё узлы: {behind}" : ""));
+            if (_notify && rule.ToDevice) Notifier.Send($"Недоступен: {t.FullLabel}", reason + (behind > 0 ? $". За ним недоступны ещё узлы: {behind}" : ""));
         }
         Render();
     }
@@ -1281,6 +1398,7 @@ public sealed partial class MonitorTool : ToolView
             var node = Table.Cell2(t.Label, Target.Title(t.Kind) + (parent != null ? $" · за «{parent.ShortName}»" : ""), mono: true);
             ToolTip.SetTip(node, t.Label + (parent != null ? $"\nЗависит от узла {parent.FullLabel}" : ""));
             var answer = Table.Cell(t.Paused ? "пауза" : s?.LastMs is { } ms ? Fmt.Ms(ms) : cause != null ? "нет связи" : s?.LastError ?? "—", cause != null ? Ui.Orange : s?.LastError != null ? Ui.Red : null);
+            if (!t.Paused && s?.LastMs is { } last && RuleOf(t) is { Slow: > 0 } sr && last > sr.Slow) { ((TextBlock)answer).Foreground = Ui.Orange; ToolTip.SetTip(answer, $"Дольше порога {sr.Slow} мс"); }
             if (cause != null) ToolTip.SetTip(answer, $"Не отвечает узел {cause.FullLabel}, от которого зависит этот. Отдельного уведомления и записи в журнале не будет.");
             var comment = Ui.Text(t.Comment ?? "—", 13, t.Comment == null ? Ui.Secondary : null, wrap: true);
             comment.MaxLines = 2;

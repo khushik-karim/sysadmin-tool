@@ -42,7 +42,7 @@ data class LanPoint(val time: Long, val down: Double? = null, val up: Double? = 
 /**
  * Компьютеры с агентом «Скорость LAN»: список, замеры по расписанию и их история. Одно на всё приложение:
  * при включённом мониторинге в фоне расписание работает и без экрана.
- * Коды и история хранятся только на этом телефоне и в резервную копию не попадают.
+ * Коды и история хранятся на этом телефоне; в резервную копию коды попадают, только если об этом попросить.
  */
 class LanAgents private constructor(private val ctx: Context, private val scope: CoroutineScope) {
     private val prefs = Prefs(ctx)
@@ -88,6 +88,23 @@ class LanAgents private constructor(private val ctx: Context, private val scope:
         if (i >= 0) agents[i] = a else agents += a
         store(); checkLinks(listOf(a))
         return null
+    }
+
+    /** Агенты из резервной копии. Без кода агент добавляется, но мерить не сможет, пока код не введут. */
+    fun merge(list: List<Backup.Agent>): String {
+        var added = 0; var updated = 0; var same = 0; var bare = 0
+        val touched = ArrayList<LanAgent>()
+        for (n in list) {
+            val old = find(n.host)
+            val a = (old ?: LanAgent(host = n.host, auto = n.auto)).let { it.copy(name = n.name.ifEmpty { it.name }, code = n.code ?: it.code) }
+            if (a.code.isEmpty()) bare++
+            if (a == old) { same++; continue }
+            val i = agents.indexOfFirst { it.id == a.id }
+            if (i >= 0) { agents[i] = a; updated++ } else { agents += a; added++ }
+            touched += a
+        }
+        store(); checkLinks(touched)
+        return Backup.summary(added, updated, same) + if (bare > 0) ", введите код: $bare" else ""
     }
 
     fun remove(a: LanAgent) {
@@ -136,7 +153,7 @@ class LanAgents private constructor(private val ctx: Context, private val scope:
         scope.launch {
             coroutineScope {
                 list.mapNotNull { a -> split(a.host)?.let { (h, p) -> async(Dispatchers.IO) {
-                    a.id to try { LanSpeedClient(ctx, a.code).probe(h, p); "" } catch (e: LanSpeedException) { problem(e.message) } catch (_: java.io.IOException) { "Соединение прервалось" }
+                    a.id to if (a.code.isEmpty()) NEED_CODE else try { LanSpeedClient(ctx, a.code).probe(h, p); "" } catch (e: LanSpeedException) { problem(e.message) } catch (_: java.io.IOException) { "Соединение прервалось" }
                 } } }.awaitAll()
             }.forEach { (id, e) -> if (agents.any { it.id == id }) problems[id] = e }
         }
@@ -152,7 +169,7 @@ class LanAgents private constructor(private val ctx: Context, private val scope:
         try {
             for (a in list) {
                 if (stopped) break
-                if (agents.none { it.id == a.id }) continue
+                if (a.code.isEmpty() || agents.none { it.id == a.id }) continue
                 current = a.id; live = null
                 var p = one(a)
                 // Другой компьютер мог мерить в то же время.
@@ -212,7 +229,7 @@ class LanAgents private constructor(private val ctx: Context, private val scope:
         if (loop != null) return
         loop = scope.launch {
             while (true) {
-                val list = agents.filter { it.auto }
+                val list = agents.filter { it.auto && it.code.isNotEmpty() }
                 if (every > 0 && list.isNotEmpty() && !busy && !manual && now() - prefs.long("lanagents.lastRun") >= every * 3_600_000L && !cellular()) {
                     prefs.setLong("lanagents.lastRun", now())
                     measure(list, retryBusy = true)
@@ -224,6 +241,7 @@ class LanAgents private constructor(private val ctx: Context, private val scope:
 
     companion object {
         val SCHEDULES = listOf(0, 1, 6, 24)
+        const val NEED_CODE = "Нужен код доступа: меню «Ещё», «Изменить»"
         const val SECONDS = 5; const val MAX_POINTS = 1000; const val KEEP_DAYS = 90
 
         @android.annotation.SuppressLint("StaticFieldLeak")   // хранится только контекст приложения

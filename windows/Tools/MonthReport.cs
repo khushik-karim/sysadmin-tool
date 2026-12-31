@@ -155,7 +155,7 @@ public sealed partial class MonitorTool
         if (worst.Count > 0) r.Heading("Наименее доступные узлы, по дням");
         foreach (var n in worst)
             r.Chart(new RChart(n.Target.FullLabel, "%", [new RSeries("", n.Days.Select(d => d.Share * 100).ToList())]) { XLabels = labels, Zero = false });
-        r.Text($"Доступность — доля удачных проверок. Паузы и время, когда мониторинг не работал, не учитываются. Падение записывается после {FailThreshold} неудачных проверок подряд.");
+        r.Text($"Доступность — доля удачных проверок. Паузы и время, когда мониторинг не работал, не учитываются. Падение записывается после нескольких неудачных проверок подряд (сколько — задано в правилах уведомлений).");
         return r;
     }
 

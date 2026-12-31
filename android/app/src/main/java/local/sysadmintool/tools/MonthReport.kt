@@ -164,7 +164,7 @@ fun MonitorState.monthReport(p: ReportPeriod, now: Long): Report {
     val worst = list.filter { (it.sum.share ?: 1.0) < 0.999 }.sortedBy { it.sum.share }.take(6)
     if (worst.isNotEmpty()) r.heading("Наименее доступные узлы, по дням")
     worst.forEach { n -> r.chart(RChart(n.target.fullLabel, "%", listOf(RSeries("", n.days.map { d -> d.share?.times(100) })), labels, zero = false)) }
-    r.text("Доступность — доля удачных проверок. Паузы и время, когда мониторинг не работал, не учитываются. Падение записывается после ${MonitorState.FAIL_THRESHOLD} неудачных проверок подряд.")
+    r.text("Доступность — доля удачных проверок. Паузы и время, когда мониторинг не работал, не учитываются. Падение записывается после нескольких неудачных проверок подряд (сколько — задано в правилах уведомлений).")
     return r
 }
 
